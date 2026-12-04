@@ -2738,6 +2738,15 @@ static void update_watch(Uint32 now)
         update_check_start();
     }
     if (u->state == UP_AVAILABLE && !G.upd_asked) G.upd_asked = G.upd_open = 1;
+    /* the check has answered (or won't be made, or gave up), and no prompt is up: brickio's audio mode
+     * turns Wi-Fi off from here, for steadier audio (CONDUIT_WIFI=1 keeps it on). The prompt is only
+     * offered at the start, while Wi-Fi is still on */
+    static int wifi_handed;
+    if (!wifi_handed && (!G.upd_auto || u->state == UP_CURRENT || (u->state == UP_CHECK_FAILED && G.upd_tries >= 5) ||
+                         (u->state == UP_AVAILABLE && !G.upd_open))) {
+        wifi_handed = 1;
+        ua_wifi(0);
+    }
     if (u->state == UP_INSTALLED && !G.relaunch_at) {
         fprintf(stderr, "[conduit] update: v%s installed, relaunching\n", u->latest);
         G.relaunch_at = now + 1200; /* long enough to read "restarting" */

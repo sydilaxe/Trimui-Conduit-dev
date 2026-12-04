@@ -23,7 +23,7 @@ SRC      := src/main.c src/dsp.c src/wav.c src/midi.c src/link.c src/bloom.c src
             src/net.c src/update.c src/applog.c
 # lib/brickio: the TrimUI apps' shared USB audio (copied from sydilaxe/Brickio-dev, see lib/brickio/BRICKIO_VERSION).
 # Only its audio is used here: Conduit keeps its own MIDI (src/midi.c) and clock link (src/link.c)
-BRICKIO  := lib/brickio/usbaudio.c lib/brickio/aring.c lib/brickio/duplex.c
+BRICKIO  := lib/brickio/usbaudio.c lib/brickio/aring.c lib/brickio/duplex.c lib/brickio/tune.c lib/brickio/kdrv.c
 HDR      := $(wildcard src/*.h lib/brickio/*.h)
 VERSION  ?= $(shell sed -n 's/^\#define CONDUIT_VERSION "\([^"]*\)".*/\1/p' src/main.c)
 
@@ -108,7 +108,7 @@ build/test_aring: lib/brickio/tests/test_aring.c lib/brickio/aring.c lib/brickio
 	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ lib/brickio/tests/test_aring.c lib/brickio/aring.c -lm
 build/test_duplex: lib/brickio/tests/test_duplex.c lib/brickio/duplex.c lib/brickio/duplex.h
 	@mkdir -p build
-	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ lib/brickio/tests/test_duplex.c lib/brickio/duplex.c -ldl -lpthread
+	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ lib/brickio/tests/test_duplex.c lib/brickio/duplex.c -ldl -lpthread -lm
 build/test_dsp: tests/test_dsp.c src/dsp.c src/wav.c src/midi.c src/link.c src/link.h src/bloom.c src/midiverb2.c src/verb.c src/dsp.h src/wav.h src/midi.h src/bloom.h src/midiverb2.h src/verb.h
 	@mkdir -p build
 	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ tests/test_dsp.c src/dsp.c src/wav.c src/midi.c src/link.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
@@ -140,7 +140,7 @@ font:
 package: build/Conduit-mustardos.muxapp
 
 MUX := mustardos
-build/Conduit-mustardos.muxapp: build/trimui/$(APP) $(shell find $(APPDIR) $(MUX) -type f) LICENSE README.md $(MBED_SRC)
+build/Conduit-mustardos.muxapp: build/trimui/$(APP) $(shell find $(APPDIR) $(MUX) lib/brickio/kmod -type f) LICENSE README.md $(MBED_SRC)
 	rm -rf build/mux $@
 	mkdir -p build/mux/Conduit
 	cp -r $(APPDIR)/. build/mux/Conduit/
@@ -148,12 +148,13 @@ build/Conduit-mustardos.muxapp: build/trimui/$(APP) $(shell find $(APPDIR) $(MUX
 	rm -f build/mux/Conduit/conduit.cfg build/mux/Conduit/log*.txt build/mux/Conduit/sysinfo.txt build/mux/Conduit/conduit_diag.txt \
 		build/mux/Conduit/recordings/*.wav
 	cp build/trimui/$(APP) build/mux/Conduit/$(APP)
+	cp lib/brickio/kmod/snd-usb-audio-bk.ko lib/brickio/kmod/bk-usb-audio.sh build/mux/Conduit/ # brickio's newer USB audio driver (<APP>_DRIVER=bk in launch.sh loads it), and its script
 	cp LICENSE build/mux/Conduit/LICENSE.txt
 	cp $(MBED_DIR)/LICENSE build/mux/Conduit/LICENSE-mbedtls.txt # the binary carries Mbed TLS
 	cp README.md build/mux/Conduit/README.md
 	echo $(VERSION) > build/mux/Conduit/VERSION
 	chmod +x build/mux/Conduit/launch.sh build/mux/Conduit/conduit_diag.sh build/mux/Conduit/sysinfo.sh build/mux/Conduit/$(APP) \
-		build/mux/Conduit/mux_launch.sh build/mux/Conduit/wake_screen.sh
+		build/mux/Conduit/mux_launch.sh build/mux/Conduit/wake_screen.sh build/mux/Conduit/bk-usb-audio.sh
 	cd build/mux && zip -qr ../Conduit-mustardos.muxapp Conduit
 	@echo "$@ ready: copy it into ARCHIVE on the MustardOS card and install it from the Archive Manager"
 
