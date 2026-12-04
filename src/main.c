@@ -12,6 +12,7 @@
 #include "update.h"
 #include "applog.h"
 #include "usbaudio.h"   /* lib/brickio: the TrimUI apps' shared USB audio */
+#include "uapanel.h"    /* lib/brickio: the audio pop-up every app shares (hold MENU) */
 
 #include <ctype.h>
 #include <dirent.h>
@@ -1374,10 +1375,38 @@ static void release(int a)
 
 static void update_input(int a);
 
+/* brickio's audio pop-up: while it's up the buttons are its own (START still starts and stops) */
+static int pop_take(int a)
+{
+    static const int map[A_N] = { [A_UP] = UAP_UP + 1, [A_DOWN] = UAP_DOWN + 1, [A_LEFT] = UAP_LEFT + 1,
+                                  [A_RIGHT] = UAP_RIGHT + 1, [A_A] = UAP_A + 1, [A_B] = UAP_B + 1, [A_X] = UAP_X + 1,
+                                  [A_Y] = UAP_Y + 1, [A_L1] = UAP_L1 + 1, [A_R1] = UAP_R1 + 1 };
+    if (!uap_is_open() || a == A_START) return 0;
+    if (map[a]) uap_button(map[a] - 1);
+    return 1;
+}
+
 static void set_held(int a, int down)
 {
     if (a < 0 || a >= A_N) return;
     if (!down != !G.held[a]) perf_input(a, ACT_KEY[a], down, G.ev_ms ? G.ev_ms : SDL_GetTicks());
+    /* MENU alone: held, brickio's audio pop-up; a tap closes the app (or the update prompt), as it is let go.
+     * SELECT + MENU still closes it at once */
+    if (a == A_MENU && !G.held[A_SEL] && !G.upd_ate[a]) {
+        if (!down == !G.held[a]) return;
+        G.held[a] = down;
+        if (down) { G.held_since[a] = SDL_GetTicks(); uap_menu_press(G.held_since[a]); }
+        else if (uap_menu_release(SDL_GetTicks()) == UAP_MENU_QUIT) {
+            if (G.upd_open) update_input(a);
+            else press(a);
+        }
+        return;
+    }
+    if (down && !G.held[a] && G.held[A_MENU]) uap_menu_combo();
+    if (down && !G.held[a] && uap_is_open() && pop_take(a)) { /* the pop-up takes the press, and its release */
+        G.held[a] = 1; G.held_since[a] = SDL_GetTicks(); G.upd_ate[a] = 1;
+        return;
+    }
     if (down && !G.held[a] && G.upd_open) { /* the prompt takes the press */
         G.held[a] = 1; G.held_since[a] = SDL_GetTicks(); G.upd_ate[a] = 1;
         update_input(a);
@@ -1395,7 +1424,7 @@ static void set_held(int a, int down)
 static void repeat_tick(void)
 {
     Uint32 now = SDL_GetTicks();
-    if (G.upd_open) return;
+    if (G.upd_open || uap_is_open()) return;
     /* hold B for a second: stop and erase the selected track (no new recording) */
     if (G.held[A_B] && !G.held[A_SEL] && !G.b_erased && G.page != PG_FILES && G.page != PG_MIDI && now - G.held_since[A_B] >= 1000) {
         G.b_erased = 1;
@@ -2772,6 +2801,9 @@ static void text_c(int y, Uint32 c, float sc, const char *s)
     text((SW - (int)(strlen(s) * FONT_CW * sc)) / 2, y, c, sc, s);
 }
 
+static void pop_fill(int x, int y, int w, int h, unsigned rgb, void *ud) { (void)ud; fill(x, y, w, h, rgb, 255); }
+static void pop_text(int x, int y, const char *t, unsigned rgb, void *ud) { (void)ud; text(x, y, rgb, 1.f, t); }
+
 static void draw_update(void)
 {
     if (!G.upd_open) return;
@@ -2998,7 +3030,7 @@ static void draw(void)
     const char *hint = G.page == PG_FILES ? "A load into track   Y delete   B play   L2/R2 track   L1/R1 tab"
         : G.page == PG_MIDI ? "A learn (move a knob / hit a pad)   Y unmap   B cancel   L1/R1 tab"
         : G.held[A_SEL] ? "SEL+ START all  A trk  B undo  X erase  Y resamp  L2 mute  R2 all  UP fx  DN rev  RT xy  L1 scatter  R1 next"
-                        : "A rec  B play (hold: erase)  X dub  Y rev  L2/R2 track  START save  hold SELECT";
+                        : "A rec  B play (hold: erase)  X dub  Y rev  L2/R2 track  START save  hold SELECT / MENU";
     if (grid && !G.held[A_SEL]) {
         /* the selected control in full, and how to work the page */
         int id = PAGE_ROWS[G.page][G.sel_row[G.page]];
@@ -3011,6 +3043,12 @@ static void draw(void)
     } else
     text(16, 736 + (G.held[A_SEL] && G.page < PG_MIDI ? 3 : 0), C_DIM, G.held[A_SEL] && G.page < PG_MIDI ? 0.75f : 0.9f, hint);
 
+    if (uap_is_open()) {
+        static const UapDraw pd = { pop_fill, pop_text, FONT_CW, FONT_CH + 6, 0, C_PANEL, C_PANEL2, C_ACCENT, C_TEXT, C_DIM,
+                                    C_PANEL2, C_PLAY, C_REC, NULL };
+        fill(0, 0, SW, SH, 0x000000, 150);
+        uap_draw(&pd, 112, 40, SW - 224, SH - 80);
+    }
     draw_update();
 
     /* toast */
@@ -3046,6 +3084,7 @@ static void tick_ui(void)
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) { handle_event(&ev); G.ev_ms = 0; }   /* presses made in code (the self-test) are "now" */
     repeat_tick();
+    if (uap_menu_tick(SDL_GetTicks()) == UAP_MENU_OPEN && !G.bio) { uap_open(0); toast(1, "The audio pop-up needs brickio"); }
     midi_tick();
     sticks_tick();
     eng_ui_tick(&G.eng);
@@ -3262,6 +3301,17 @@ static int selftest(const char *shot_dir)
         CHECK(G.page != page, "the buttons work again");
         u->state = UP_CURRENT;
     }
+    if (G.bio) { /* hold MENU: brickio's audio pop-up over the page; its release doesn't close the app; B closes it */
+        int page = G.page;
+        set_held(A_MENU, 1); WAITMS(UAP_HOLD_MS + 150);
+        CHECK(uap_is_open(), "hold MENU opens the audio pop-up");
+        SHOT("shot_audio");
+        set_held(A_MENU, 0); WAITMS(50);
+        set_held(A_R1, 1); set_held(A_R1, 0);
+        CHECK(G.running && uap_is_open() && G.page == page, "letting MENU go keeps the app; the pop-up takes the buttons");
+        set_held(A_B, 1); set_held(A_B, 0);
+        CHECK(!uap_is_open() && G.running, "B closes the pop-up");
+    }
     fprintf(stderr, "SELFTEST PASS (driver %s, xruns in %u)\n", SDL_GetCurrentAudioDriver(), (unsigned)e->overruns);
     return 0;
 }
@@ -3307,7 +3357,13 @@ int main(int argc, char **argv)
     { const char *ap = getenv("CONDUIT_AUDIO_PATH");
       if (ap && *ap) G.audio_sdl = !strcmp(ap, "sdl");
       G.bio = !G.audio_sdl; }
-    if (G.bio) ua_pin("CONDUIT");   /* the audio threads get cores of their own: before SDL's threads and MIDI's start */
+    if (G.bio) {
+        /* the audio pop-up's audio mode and driver, kept in audio.txt, read before they start */
+        const char *at = getenv("CONDUIT_AUDIO_TXT");
+        ua_settings(at && *at ? at : "audio.txt");
+        uap_set_title("Conduit");
+        ua_pin("CONDUIT");
+    }   /* the audio threads get cores of their own: before SDL's threads and MIDI's start */
     /* the self-updater: on by default on the TrimUI; CONDUIT_UPDATE=0 (in launch.sh) turns it off,
      * CONDUIT_UPDATE=1 turns it on in a desktop build */
 #ifdef CONDUIT_TRIMUI
