@@ -25,10 +25,13 @@ export CONDUIT_CFG="$(pwd)/conduit.cfg"
 #                       10 s, the default; 0: off, but a crash is still logged)
 #   CONDUIT_BUFFER=1024 frames a sound buffer (IO > Buffer sets it too; Auto by default): bigger rides
 #                       out dropouts, which log.txt's HINT lines point out
-#   CONDUIT_TUNE=1      audio mode while it runs: full CPU speed, Wi-Fi off, other interrupts off the audio
-#                       cores (all put back on exit)
-#   CONDUIT_DRIVER=bk   Linux 5.15's USB audio driver (snd-usb-audio-bk.ko, beside this file) instead of the
-#                       4.9 one built into the Brick: untested on hardware yet, see log.txt
+#   Audio mode and the newer USB audio driver are on by default (log.txt: "audio mode:", "driver:",
+#   and LATENCY / ISSUE / SUMMARY lines for the latency and any dropouts):
+#   CONDUIT_TUNE=0      no audio mode (full CPU speed, other interrupts off the audio cores, Wi-Fi off once
+#                       the update check is done; all put back on exit). CONDUIT_WIFI=1: Wi-Fi left on
+#   CONDUIT_DRIVER=builtin  the Brick's own 4.9 USB audio driver, not Linux 5.15's (snd-usb-audio-bk.ko). A
+#                       run with the newer one that doesn't end cleanly writes driver-off.txt and turns it
+#                       off: delete that file to try it again
 #   CONDUIT_AUDIO_PATH=sdl  the old SDL sound path instead of brickio (or audio_path=sdl in conduit.cfg)
 #   CONDUIT_SYSINFO=0   no sysinfo.txt (the system report, see sysinfo.sh)
 # log.txt is this run's; log.1.txt and log.2.txt are the two before, so the log of a run that
