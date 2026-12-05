@@ -101,7 +101,8 @@ Everything acts on the **selected track** (highlighted; L2 / R2 to change it).
 | SELECT + ← | Centre the X/Y mix |
 | SELECT + L1 | Scatter on / off for the selected track (back to the mode it had; *Scatter* the first time) |
 | SELECT + R1 | Scatter: the next variation (another pattern) |
-| MENU | Quit |
+| MENU | Quit (as it's let go) |
+| Hold MENU | The audio pop-up, over any tab (see [USB audio notes](#usb-audio-notes)) |
 
 On a device or USB gamepad with analog sticks:
 
@@ -624,6 +625,17 @@ addr2line -f -C -e build/trimui/conduit.debug 0x1154c
 logged.
 
 ## USB audio notes
+
+**The audio pop-up (hold MENU, on any tab):** the sound settings, the same in every TrimUI app on brickio, over
+the page; the loops play on and START still starts and stops. Up / down choose a row, left / right (or Y / X)
+change it, A runs it, B or MENU closes it. OUTPUT and INPUT (AUTO, a USB interface first, or one by name),
+OUT CH / IN CH (the pair of a multichannel interface), BUFFER (AUTO or 32-2048 frames; **A keeps the buffer
+running now**, AUTO's after it grew, as that interface's own, so the next start begins with one that works),
+LATENCY (the round trip, with a cable from the output to the input), AUDIO MODE (full speed, interrupts off the
+audio cores: OFF at once, ON from the next start) and DRIVER (brickio's newer USB audio driver or the kernel's
+own, from the next start); below them what runs. Every choice is kept in `audio.txt` for the next time;
+`CONDUIT_TUNE`, `CONDUIT_DRIVER` and `CONDUIT_BUFFER` in `launch.sh` still win. The IO tab keeps its own
+device rows.
 
 USB input needs two things from the firmware: the USB-C port must be in
 **host** mode, and the kernel must include **snd-usb-audio**. Not every
