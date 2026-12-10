@@ -35,7 +35,7 @@
 #define SH 768
 /* the version: the default for plain builds; releases are built with VERSION=<tag> (see the Makefile) */
 #ifndef CONDUIT_VERSION
-#define CONDUIT_VERSION "0.1.0"
+#define CONDUIT_VERSION "1.0"
 #endif
 #define MAX_SECONDS 120
 #define MAX_DEVS 32

@@ -8,7 +8,7 @@ crush and delay, overdub layers, map every control to MIDI, and save the mix
 and each track as WAVs on the MicroSD card. Written in C on SDL2 only, and
 built for **MustardOS (muOS)**, without Python or extra libraries.
 
-**Latest release:** [v0.1.0](../../releases/tag/v0.1.0) · [all releases](../../releases)
+**Latest release:** [v1.0](../../releases/tag/v1.0) · [all releases](../../releases)
 
 > Status: 0.1.0 dev. Engine, UI, MIDI, WAV I/O and the record → loop → sync →
 > save path are tested headless in CI. Not yet tested on Brick hardware.
