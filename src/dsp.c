@@ -54,6 +54,9 @@ void eng_default_params(float *p)
     p[P_CLOCK] = CLOCK_INTERNAL; p[P_REC_WAIT] = 1.f; p[P_BEATS] = 4.f; p[P_CLOCK_OFS] = 0.f;
     p[P_CLOCK_START] = START_FOLLOW; p[P_CLOCK_OUT] = 0.f;   /* nothing goes out until asked */
     p[P_START_OUT] = 1.f; p[P_IN_DIV] = CLKDIV_X1; p[P_OUT_DIV] = CLKDIV_X1;
+    /* multichannel off; when it's on: the mix and the tracks, a shared input, and per track 1-2 ... 7-8 */
+    p[P_MC] = 0.f; p[P_MC_OUT] = MC_OUT_MIX_TRACKS; p[P_MC_IN] = MC_IN_SHARED;
+    for (int k = 0; k < CD_TRACKS; k++) p[P_TRK_IN1 + k] = (float)(MC_SRC_PAIR1 + k);
 }
 
 void eng_reset_fx_params(float *p)
@@ -278,18 +281,23 @@ static double snap_up(double x) { return x <= 0.25 ? 0.25 : x <= 0.5 ? 0.5 : cei
 static double snap_down(double x) { return x >= 1 ? floor(x + 1e-9) : x >= 0.5 ? 0.5 : x >= 0.25 ? 0.25 : 0; }
 static double snap_near(double x) { return x < 0.375 ? 0.25 : x < 0.75 ? 0.5 : floor(x + 0.5); }
 
-void eng_push_input(Engine *e, const float *in, int frames)
+/* stride 2: stereo, the shared lane (copied into the tracks'); CD_LANES: every lane */
+static void push_frames(Engine *e, const float *in, int stride, int frames)
 {
     uint32_t w = __atomic_load_n(&e->ring_w, __ATOMIC_RELAXED);
     uint32_t r = __atomic_load_n(&e->ring_r, __ATOMIC_ACQUIRE);
     for (int i = 0; i < frames; i++) {
         if (w - r >= CD_RING) { e->overruns++; break; }
-        uint32_t k = (w & (CD_RING - 1)) * 2;
-        e->ring[k] = in[2 * i]; e->ring[k + 1] = in[2 * i + 1];
+        float *d = &e->ring[(w & (CD_RING - 1)) * CD_LANES];
+        const float *s = &in[(size_t)i * (size_t)stride];
+        if (stride == CD_LANES) for (int c = 0; c < CD_LANES; c++) d[c] = s[c];
+        else for (int c = 0; c < CD_LANES; c += 2) d[c] = s[0], d[c + 1] = s[1];
         w++;
     }
     __atomic_store_n(&e->ring_w, w, __ATOMIC_RELEASE);
 }
+void eng_push_input(Engine *e, const float *in, int frames) { push_frames(e, in, 2, frames); }
+void eng_push_lanes(Engine *e, const float *lanes, int frames) { push_frames(e, lanes, CD_LANES, frames); }
 
 /* the transport follows something else now: always with Sync to MIDI, with
  * Auto while a clock or a leading Brick comes */
@@ -1130,7 +1138,9 @@ static void transport_update(Engine *e, const float *p)
     __atomic_store_n(&tr->snap_seq, tr->snap_seq + 1, __ATOMIC_RELEASE);
 }
 
-void eng_render(Engine *e, float *out, int frames)
+void eng_render(Engine *e, float *out, int frames) { eng_render_mc(e, out, NULL, frames); }
+
+void eng_render_mc(Engine *e, float *out, float *trk, int frames)
 {
     float p[P_COUNT];
     for (int k = 0; k < CD_TRACKS; k++) handle_cmds(e, &e->trk[k]);
@@ -1140,6 +1150,7 @@ void eng_render(Engine *e, float *out, int frames)
     float gain = db2lin(p[P_IN_GAIN]);
     int in_ch = (int)(p[P_IN_CHAN] + 0.5f), out_mono = p[P_OUT_MONO] > 0.5f;
     float thr = db2lin(p[P_THRESH]);
+    int trk_in = e->trk_in;   /* each track from its own lane (multichannel Per track) */
     float inmax = 0, outmax = 0;
     const float fade = 1.f / CD_FADE;
     Transport *tr = &e->tr;
@@ -1168,6 +1179,9 @@ void eng_render(Engine *e, float *out, int frames)
     float mix[BLK * 2], snd[BLK * 2], vb[BLK * 2], inb[BLK * 2];
     float recb[BLK * 2], ifx[BLK * 2], ivb[BLK * 2], inlev[BLK];
     double phb[BLK]; uint8_t runb[BLK];   /* the transport at each frame, for the master scatter */
+    /* Per track: each track's own input (with the input gain) and its level; and each track as it
+     * goes into the mix, for its own output */
+    float tin[BLK * 2 * CD_TRACKS], tlev[BLK * CD_TRACKS], tob[BLK * 2 * CD_TRACKS];
     TC tc[CD_TRACKS];
     /* the live input's sends: in Dry mode into the loops' FX and reverb
      * (heard only), when printed through the input's own (recorded too) */
@@ -1187,6 +1201,8 @@ void eng_render(Engine *e, float *out, int frames)
         float ifs[BLK];
         for (int i = 0; i < n; i++) {
             float il = 0, ir = 0;
+            float *ti = &tin[i * 2 * CD_TRACKS];
+            if (trk_in) for (int k = 0; k < 2 * CD_TRACKS; k++) ti[k] = 0.f;
             if (!e->priming) {
                 if (w - r < 2) {
                     /* ran dry: the devices' timing is rougher than the margin allows */
@@ -1194,10 +1210,13 @@ void eng_render(Engine *e, float *out, int frames)
                     if (e->margin < 4096) e->margin += 256;
                 }
                 else {
-                    uint32_t k0 = (r & (CD_RING - 1)) * 2, k1 = ((r + 1) & (CD_RING - 1)) * 2;
+                    uint32_t k0 = (r & (CD_RING - 1)) * CD_LANES, k1 = ((r + 1) & (CD_RING - 1)) * CD_LANES;
                     float fr = (float)e->ring_frac;
                     il = (e->ring[k0] * (1 - fr) + e->ring[k1] * fr) * gain;
                     ir = (e->ring[k0 + 1] * (1 - fr) + e->ring[k1 + 1] * fr) * gain;
+                    if (trk_in)
+                        for (int k = 0; k < 2 * CD_TRACKS; k++)
+                            ti[k] = (e->ring[k0 + 2 + k] * (1 - fr) + e->ring[k1 + 2 + k] * fr) * gain;
                     e->ring_frac += ratio;
                     while (e->ring_frac >= 1.0) { e->ring_frac -= 1.0; r++; }
                 }
@@ -1208,6 +1227,11 @@ void eng_render(Engine *e, float *out, int frames)
             float m = fabsf(il) > fabsf(ir) ? fabsf(il) : fabsf(ir);
             if (m > inmax) inmax = m;
             inlev[i] = m;
+            if (trk_in)
+                for (int k = 0; k < CD_TRACKS; k++) {
+                    float a = fabsf(ti[2 * k]), b = fabsf(ti[2 * k + 1]);
+                    tlev[i * CD_TRACKS + k] = a > b ? a : b;
+                }
             inb[2 * i] = il; inb[2 * i + 1] = ir;
             e->in_gs += (in_fs_t - e->in_gs) * 0.004f;
             e->in_gv += (in_vs_t - e->in_gv) * 0.004f;
@@ -1224,13 +1248,15 @@ void eng_render(Engine *e, float *out, int frames)
             for (int i = 0; i < 2 * n; i++) recb[i] = inb[i] * (1 - ifs[i / 2]) + ifx[i] + ivb[i];
         } else memcpy(recb, inb, sizeof(float) * 2 * (size_t)n);
         for (int i = 0; i < n; i++) {
-            float il = recb[2 * i], ir = recb[2 * i + 1], m = inlev[i];
-
             float ml = 0, mr = 0, sl = 0, sr = 0, vl = 0, vr = 0;
             if (!print) { sl = ifx[2 * i]; sr = ifx[2 * i + 1]; vl = ivb[2 * i]; vr = ivb[2 * i + 1]; }
+            if (trk) for (int k = 0; k < 2 * CD_TRACKS; k++) tob[i * 2 * CD_TRACKS + k] = 0.f;
             for (int k = 0; k < CD_TRACKS; k++) {
                 Track *t = &e->trk[k];
                 TC *c = &tc[k];
+                /* what this track records: the shared input, or (Per track) its own, dry */
+                float il = recb[2 * i], ir = recb[2 * i + 1], m = inlev[i];
+                if (trk_in) { il = tin[(i * CD_TRACKS + k) * 2]; ir = tin[(i * CD_TRACKS + k) * 2 + 1]; m = tlev[i * CD_TRACKS + k]; }
 
                 if (t->rec_state == ST_ARMED) {
                     if (t->arm_sync) {
@@ -1348,6 +1374,7 @@ void eng_render(Engine *e, float *out, int frames)
                  * master FX, the rest past it (dry) */
                 float ol = warm_clip(dl * t->play_g * t->gl, &t->dc[0]);
                 float orr = warm_clip(dr * t->play_g * t->gr, &t->dc[1]);
+                if (trk) tob[(i * CD_TRACKS + k) * 2] = ol, tob[(i * CD_TRACKS + k) * 2 + 1] = orr;
                 sl += ol * t->gs; sr += orr * t->gs;
                 vl += ol * t->gv; vr += orr * t->gv;   /* the reverb: a send of its own */
                 ml += ol * (1 - t->gs); mr += orr * (1 - t->gs);
@@ -1386,6 +1413,8 @@ void eng_render(Engine *e, float *out, int frames)
                 out[2 * (done + i) + c] = o;
             }
         }
+        if (trk)   /* each track on its own: times Master, rounded off as the mix is */
+            for (int i = 0; i < n * 2 * CD_TRACKS; i++) trk[(size_t)done * 2 * CD_TRACKS + i] = sat(tob[i] * master);
         done += n;
     }
     __atomic_store_n(&e->ring_r, r, __ATOMIC_RELEASE);

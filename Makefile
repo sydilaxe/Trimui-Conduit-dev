@@ -3,7 +3,7 @@
 #                        -> build/trimui/conduit
 #   make desktop         a build for this computer (needs the SDL2 dev files) -> build/desktop/conduit
 #                        (run it windowed: CONDUIT_WINDOWED=1 build/desktop/conduit)
-#   make test            DSP + WAV unit tests (ASan/UBSan)
+#   make test            DSP, routing + WAV unit tests (ASan/UBSan)
 #   make test-e2e        the desktop build, run headless on SDL's disk audio driver
 #   make package         the TrimUI build + build/Conduit-mustardos.muxapp, the MustardOS application archive
 #   make install SD=/path/to/card   copy the app onto a mounted MustardOS card (MUOS/application/Conduit)
@@ -19,7 +19,7 @@ CPU      := cortex_a53
 APP      := conduit
 APPDIR   := Apps/Conduit
 SDL_INC  := third_party/SDL2-2.30.9-headers
-SRC      := src/main.c src/dsp.c src/wav.c src/midi.c src/link.c src/bloom.c src/midiverb2.c src/verb.c \
+SRC      := src/main.c src/dsp.c src/route.c src/wav.c src/midi.c src/link.c src/bloom.c src/midiverb2.c src/verb.c \
             src/net.c src/update.c src/applog.c
 # lib/brickio: the TrimUI apps' shared USB audio (copied from sydilaxe/Brickio-dev, see lib/brickio/BRICKIO_VERSION).
 # Only its audio is used here: Conduit keeps its own MIDI (src/midi.c) and clock link (src/link.c)
@@ -113,8 +113,14 @@ build/test_dsp: tests/test_dsp.c src/dsp.c src/wav.c src/midi.c src/link.c src/l
 	@mkdir -p build
 	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ tests/test_dsp.c src/dsp.c src/wav.c src/midi.c src/link.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
 
-test: build/test_dsp build/test_aring build/test_duplex
+# the multichannel routing (src/route.c) and the engine's lanes and track outputs
+build/test_route: tests/test_route.c src/route.c src/route.h src/dsp.c src/dsp.h src/bloom.c src/midiverb2.c src/verb.c src/bloom.h src/midiverb2.h src/verb.h
+	@mkdir -p build
+	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ tests/test_route.c src/route.c src/dsp.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
+
+test: build/test_dsp build/test_route build/test_aring build/test_duplex
 	build/test_dsp
+	build/test_route
 	build/test_aring
 	build/test_duplex
 

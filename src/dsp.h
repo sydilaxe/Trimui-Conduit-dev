@@ -8,6 +8,10 @@
 #define CD_SR 48000
 #define CD_TRACKS 4
 #define CD_RING 32768          /* input FIFO frames (power of two) */
+/* the input FIFO's lanes, each stereo: the shared input (what's monitored, and what
+ * every track records from as before), then one for each track (its own input,
+ * multichannel "Per track"; otherwise a copy of the shared one) */
+#define CD_LANES (2 + 2 * CD_TRACKS)
 #define CD_DLY_MAX (CD_SR * 2) /* 2 s delay line */
 #define CD_XFADE (CD_SR / 100) /* loop-seam crossfade: 10 ms */
 #define CD_FADE (CD_SR / 200)  /* play / stop / jump fade: 5 ms */
@@ -45,8 +49,20 @@ typedef enum {
     P_CLOCK, P_REC_WAIT, P_BEATS, P_CLOCK_OFS, P_CLOCK_START, P_CLOCK_OUT,
     P_START_OUT,               /* Start / Stop sent with the clock, or the clock alone */
     P_IN_DIV, P_OUT_DIV,       /* the clock in / out at a ratio of the tempo (CLKDIV_*) */
+    /* multichannel (the app routes it, src/route.c; brickio only): on / off,
+     * the output layout (RT_OUT_*), the tracks' input (RT_IN_*), and each
+     * track's own input (RT_SRC_*: a mono channel or a pair) */
+    P_MC, P_MC_OUT, P_MC_IN, P_TRK_IN1, P_TRK_IN2, P_TRK_IN3, P_TRK_IN4,
     P_COUNT
 } ParamId;
+
+/* the multichannel settings' values (src/route.h routes them). P_MC_OUT: 1-2 the mix and 3-6 the tracks,
+ * each mono; or the tracks on 1-2, 3-4, 5-6, 7-8 and no mix. P_MC_IN: every track records from the
+ * shared pair (the pop-up's), or each from its own P_TRK_IN*. P_TRK_IN*: a mono channel 1-8 (0-7) or a
+ * pair 1-2 ... 7-8 (8-11) */
+enum { MC_OUT_MIX_TRACKS = 0, MC_OUT_STEREO_TRACKS = 1 };
+enum { MC_IN_SHARED = 0, MC_IN_PER_TRACK = 1 };
+enum { MC_SRC_MONO1 = 0, MC_SRC_PAIR1 = 8, MC_SRC_N = 12 };
 
 typedef enum { ST_IDLE, ST_ARMED, ST_REC } RecState;
 enum { SYNC_ON = 0, SYNC_FREE = 1 };       /* P_SYNC */
@@ -226,14 +242,16 @@ typedef struct {
     Transport tr;
     volatile int busy;         /* UI holds the buffers (save/bounce): no writes */
 
-    /* input FIFO (capture thread -> output thread) */
-    float ring[CD_RING * 2];
+    /* input FIFO (capture thread -> output thread), CD_LANES floats a frame */
+    float ring[CD_RING * CD_LANES];
     volatile uint32_t ring_w, ring_r;
     double ring_frac;          /* fractional read position (drift follower) */
     float fill_avg;            /* smoothed FIFO fill at callback start */
     int priming;               /* 1: waiting for the FIFO to reach its target fill */
     int margin;                /* FIFO safety margin (frames): grows after an underrun */
     int in_block, lat_frames;  /* capture block size; device latency estimate (frames), set by the app */
+    int trk_in;                /* each track records from its own lane (multichannel Per track), not the
+                                * shared input; set by the app on the audio thread, before eng_render */
 
     /* input clock: how many capture frames arrive per output frame, measured.
      * A device that runs at another rate than the driver says (48 kHz sent
@@ -272,10 +290,16 @@ void eng_default_track(float *tp);
 void eng_reset_fx_params(float *p);
 void eng_default_verb(float *p);
 
-/* capture callback side */
+/* capture callback side: stereo (the shared input; the tracks' lanes get a copy) */
 void eng_push_input(Engine *e, const float *in, int frames);
-/* output callback side */
+/* ... or every lane: CD_LANES floats a frame (shared L R, track 1 L R, ... track 4 L R) */
+void eng_push_lanes(Engine *e, const float *lanes, int frames);
+/* output callback side: the mix, stereo */
 void eng_render(Engine *e, float *out, int frames);
+/* ... and, when trk isn't NULL, each track on its own (CD_TRACKS stereo pairs a frame: track 1 L R,
+ * track 2 L R, ...): after its volume, pan, mute and fades, before the FX and reverb sends take their
+ * part, times Master, rounded off as the mix is. The mix is the same either way */
+void eng_render_mc(Engine *e, float *out, float *trk, int frames);
 /* MIDI thread: a real-time message (0xF8 clock, 0xFA start, 0xFB continue,
  * 0xFC stop) that arrived at time t (seconds, on e->now's clock) */
 void eng_midi_clock(Engine *e, uint8_t msg, double t);

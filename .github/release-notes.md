@@ -6,7 +6,15 @@ MustardOS.
 Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, install it from
 **Applications → Archive Manager**, then open **Applications → Conduit**. Press MENU to quit.
 
-**New: updates itself.** A few seconds after it starts, Conduit asks GitHub for the latest release and, when
+**New: multichannel (brickio 0.7.2).** Off by default, and with it off the sound is stereo as before. Turned on
+under **IO → MULTICHANNEL**, an interface with more channels (an MCHStreamer's 8 / 8, a MixPre) gets each
+track on its own output, *Mix + tracks* (1-2 the mix, 3-6 tracks 1-4) or *Stereo tracks* (1-2, 3-4, 5-6, 7-8),
+and each track can record from its own input (a mono channel or a pair). Brickio 0.7.2 also brings an
+interface's clock source (the pop-up's CLOCK row, and "CLOCK … NOT LOCKED" when it has no signal), known good
+buffer settings for the MCHStreamer ADAT, MixPre-6 II, bluebox and OP-Z, and a fixed newer USB audio driver
+("open: Invalid argument" on high-speed interfaces, and a kernel Oops).
+
+**Updates itself.** A few seconds after it starts, Conduit asks GitHub for the latest release and, when
 it's newer, offers it: **A** downloads it, puts it in place and restarts; **B** asks again next time. Your
 settings, recordings and logs are kept, and a failed update changes nothing. `CONDUIT_UPDATE=0` in
 `launch.sh` turns the check off. Copies from before this release don't have the updater: install this one

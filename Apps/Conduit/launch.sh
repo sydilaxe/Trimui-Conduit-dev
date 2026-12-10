@@ -33,6 +33,10 @@ export CONDUIT_CFG="$(pwd)/conduit.cfg"
 #                       run with the newer one that doesn't end cleanly writes driver-off.txt and turns it
 #                       off: delete that file to try it again
 #   CONDUIT_AUDIO_PATH=sdl  the old SDL sound path instead of brickio (or audio_path=sdl in conduit.cfg)
+#   clock@<vendor:product>=internal|adat  (a line in audio.txt, not here) the clock source of an interface
+#                       that has more than one, as the MCHStreamer (clock@2752:0019=adat); the audio pop-up's
+#                       CLOCK row sets it, and "CLOCK ... NOT LOCKED" shows when the source has no signal
+#   Multichannel (IO > MULTICHANNEL, kept in conduit.cfg): off by default, the mix on 1-2 as in stereo
 #   CONDUIT_SYSINFO=0   no sysinfo.txt (the system report, see sysinfo.sh)
 # log.txt is this run's; log.1.txt and log.2.txt are the two before, so the log of a run that
 # crashed is still there after starting again

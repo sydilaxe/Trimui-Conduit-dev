@@ -13,6 +13,7 @@
 #include "applog.h"
 #include "usbaudio.h"   /* lib/brickio: the TrimUI apps' shared USB audio */
 #include "uapanel.h"    /* lib/brickio: the audio pop-up every app shares (hold MENU) */
+#include "route.h"      /* multichannel: brickio's channels to and from the engine's lanes */
 
 #include <ctype.h>
 #include <dirent.h>
@@ -75,6 +76,10 @@ static const char *const L_SCBARS[] = { "1 bar", "2 bars", "4 bars", "8 bars" };
 static const char *const L_PRINT[] = { "Dry (FX heard only)", "With the live FX" };
 static const char *const L_INCH[] = { "Stereo (as it comes)", "Mono (L+R summed)", "Left only", "Right only" };
 static const char *const L_OUTCH[] = { "Stereo", "Mono" };
+static const char *const L_MCOUT[] = { "Mix + tracks (1-2 the mix, 3-6 tracks 1-4)", "Stereo tracks (1-2, 3-4, 5-6, 7-8, no mix)" };
+static const char *const L_MCIN[] = { "Shared (1-2, or the pop-up's pair)", "Per track (each its own input)" };
+static const char *const L_TRKIN[MC_SRC_N] = { "1 (mono)", "2 (mono)", "3 (mono)", "4 (mono)", "5 (mono)", "6 (mono)",
+                                               "7 (mono)", "8 (mono)", "1-2", "3-4", "5-6", "7-8" };
 
 static const ParamDesc PD[P_COUNT] = {
     [P_LOOP_START] = { "Window start", 0, 1, 0.002f, 0.02f, K_LOOPPOS, 0 },
@@ -164,6 +169,13 @@ static const ParamDesc PD[P_COUNT] = {
     [P_START_OUT]  = { "Send Start/Stop", 0, 1, 1, 1, K_ENUM, L_ONOFF },
     [P_IN_DIV]     = { "Clock in ratio", 0, CLKDIV_N - 1, 1, 1, K_ENUM, L_CLKDIV },
     [P_OUT_DIV]    = { "Clock out ratio", 0, CLKDIV_N - 1, 1, 1, K_ENUM, L_CLKDIV },
+    [P_MC]         = { "Multichannel", 0, 1, 1, 1, K_ENUM, L_ONOFF },
+    [P_MC_OUT]     = { "Outputs", 0, 1, 1, 1, K_ENUM, L_MCOUT },
+    [P_MC_IN]      = { "Track inputs", 0, 1, 1, 1, K_ENUM, L_MCIN },
+    [P_TRK_IN1]    = { "Track 1 input", 0, MC_SRC_N - 1, 1, 4, K_ENUM, L_TRKIN },
+    [P_TRK_IN2]    = { "Track 2 input", 0, MC_SRC_N - 1, 1, 4, K_ENUM, L_TRKIN },
+    [P_TRK_IN3]    = { "Track 3 input", 0, MC_SRC_N - 1, 1, 4, K_ENUM, L_TRKIN },
+    [P_TRK_IN4]    = { "Track 4 input", 0, MC_SRC_N - 1, 1, 4, K_ENUM, L_TRKIN },
 };
 /* config / MIDI-map keys (loop_decay ... keep the names older versions saved) */
 static const char *const PKEY[P_COUNT] = {
@@ -192,6 +204,8 @@ static const char *const PKEY[P_COUNT] = {
     [P_REC_WAIT] = "rec_wait", [P_BEATS] = "beats_per_bar", [P_CLOCK_OFS] = "clock_offset_ms",
     [P_CLOCK_START] = "midi_start_stop", [P_CLOCK_OUT] = "midi_clock_send",
     [P_START_OUT] = "midi_start_out", [P_IN_DIV] = "midi_in_div", [P_OUT_DIV] = "midi_out_div",
+    [P_MC] = "multichannel", [P_MC_OUT] = "mc_outputs", [P_MC_IN] = "mc_track_inputs",
+    [P_TRK_IN1] = "t1_input", [P_TRK_IN2] = "t2_input", [P_TRK_IN3] = "t3_input", [P_TRK_IN4] = "t4_input",
 };
 
 enum { ROW_IN_DEV = -1, ROW_OUT_DEV = -2, ROW_FOLDER = -3, ROW_DIAG = -4, ROW_TEMPO = -5, ROW_MIDI_DEV = -6,
@@ -210,7 +224,8 @@ static int PAGE_ROWS[PG_N][40] = {
       ROW_H_VERB, P_VERB_TYPE, P_VERB_LEVEL, P_VERB_TIME, P_VERB_PRE, P_VERB_SIZE, P_VERB_DAMP, P_VERB_DIFF, P_VERB_WIDTH, P_VERB_LOWCUT, P_VERB_HICUT,
       ROW_END },
     { P_CLOCK, P_REC_WAIT, P_BEATS, P_CLOCK_OFS, P_CLOCK_START, P_IN_DIV, P_CLOCK_OUT, P_START_OUT, P_OUT_DIV, ROW_TEMPO, ROW_MIDI_DEV, ROW_END },
-    { ROW_IN_DEV, ROW_OUT_DEV, ROW_BUFFER, ROW_LATENCY, P_IN_GAIN, P_IN_CHAN, P_MONITOR, P_IN_VERB_SEND, P_IN_FX_SEND, P_IN_PRINT, P_MASTER, P_OUT_MONO, P_TRIGGER, P_THRESH, P_AUTOPLAY, P_SAVE_FMT, P_DUB_ALIGN, ROW_FOLDER, ROW_DIAG, ROW_END },
+    { ROW_IN_DEV, ROW_OUT_DEV, ROW_BUFFER, ROW_LATENCY, P_IN_GAIN, P_IN_CHAN, P_MONITOR, P_IN_VERB_SEND, P_IN_FX_SEND, P_IN_PRINT, P_MASTER, P_OUT_MONO, P_TRIGGER, P_THRESH, P_AUTOPLAY, P_SAVE_FMT, P_DUB_ALIGN, ROW_FOLDER, ROW_DIAG,
+      P_MC, P_MC_OUT, P_MC_IN, P_TRK_IN1, P_TRK_IN2, P_TRK_IN3, P_TRK_IN4, ROW_END },
     { ROW_END },
     { ROW_END },
 };
@@ -221,10 +236,10 @@ static int PAGE_ROWS[PG_N][40] = {
 #define GPAIR (-150)   /* the next two share a row */
 enum { GT_WINDOW, GT_PITCH, GT_LEVEL, GT_SENDS, GT_TSC_PAT, GT_TSC_SHAPE, GT_MSC_PAT, GT_MSC_SHAPE,
        GT_TONE, GT_DLY, GT_DLY2, GT_VERB, GT_VERB2,
-       GT_CLOCK, GT_MIDI, GT_MIDI_OUT, GT_INPUT, GT_LIVE, GT_DEVS, GT_N };
+       GT_CLOCK, GT_MIDI, GT_MIDI_OUT, GT_INPUT, GT_LIVE, GT_DEVS, GT_MULTI, GT_N };
 static const char *const GRID_TITLE[GT_N] = { "LOOP", "PITCH  DECAY", "LEVEL", "SENDS", "TRACK %d PATTERN",
     "TRACK %d SHAPE", "MIX PATTERN", "MIX SHAPE", "DRIVE  CRUSH  FILTER", "DELAY", "DELAY COLOUR", "REVERB", "REVERB TONE",
-    "BAR", "MIDI CLOCK IN", "MIDI CLOCK OUT", "INPUT  RECORDING", "LIVE FX  OUTPUT", "DEVICES" };
+    "BAR", "MIDI CLOCK IN", "MIDI CLOCK OUT", "INPUT  RECORDING", "LIVE FX  OUTPUT", "DEVICES", "MULTICHANNEL" };
 static const int GRID[PG_N][48] = {
     [PG_TRACK] = { GCOL(GT_WINDOW), GPAIR, P_LOOP_START, P_LOOP_END, GPAIR, P_SYNC, P_REVERSE,
                    GCOL(GT_PITCH), GPAIR, P_PITCH, P_FINE, GPAIR, P_DECAY, P_DECAY_MODE,
@@ -245,7 +260,8 @@ static const int GRID[PG_N][48] = {
                   GCOL(GT_MIDI_OUT), GPAIR, P_CLOCK_OUT, P_START_OUT, P_OUT_DIV, ROW_END },
     [PG_IO] = { GCOL(GT_INPUT), GPAIR, P_IN_GAIN, P_MONITOR, P_IN_CHAN, GPAIR, P_TRIGGER, P_THRESH, GPAIR, P_AUTOPLAY, P_DUB_ALIGN,
                 GCOL(GT_LIVE), GPAIR, P_IN_FX_SEND, P_IN_VERB_SEND, GPAIR, P_IN_PRINT, P_MASTER, GPAIR, P_OUT_MONO, P_SAVE_FMT,
-                GCOL(GT_DEVS), ROW_IN_DEV, ROW_OUT_DEV, GPAIR, ROW_BUFFER, ROW_LATENCY, GPAIR, ROW_FOLDER, ROW_DIAG, ROW_END },
+                GCOL(GT_DEVS), ROW_IN_DEV, ROW_OUT_DEV, GPAIR, ROW_BUFFER, ROW_LATENCY, GPAIR, ROW_FOLDER, ROW_DIAG,
+                GCOL(GT_MULTI), GPAIR, P_MC, P_MC_OUT, P_MC_IN, GPAIR, P_TRK_IN1, P_TRK_IN2, GPAIR, P_TRK_IN3, P_TRK_IN4, ROW_END },
 };
 static int grid_on;
 static int grid_page(int pg) { return grid_on && GRID[pg][0] <= GCOL(0); }
@@ -489,7 +505,8 @@ static const int PERSIST[] = { P_MASTER, P_MONITOR, P_IN_GAIN, P_IN_CHAN, P_OUT_
                                P_VERB_DIFF, P_VERB_WIDTH, P_VERB_LOWCUT, P_VERB_HICUT,
                                P_IN_FX_SEND, P_IN_VERB_SEND, P_IN_PRINT,
                                P_MSC_DIV, P_MSC_AMOUNT, P_MSC_GATE, P_MSC_BARS, P_MSC_TRIG, P_MSC_HITS, P_MSC_STEPS, P_MSC_ROT,
-                               P_MSC_EVOLVE, P_MSC_ATTACK, P_MSC_FB };
+                               P_MSC_EVOLVE, P_MSC_ATTACK, P_MSC_FB,
+                               P_MC, P_MC_OUT, P_MC_IN, P_TRK_IN1, P_TRK_IN2, P_TRK_IN3, P_TRK_IN4 };
 static const int PERSIST_T[] = { P_DECAY, P_DECAY_MODE, P_VOLUME, P_PAN, P_FX_SEND, P_VERB_SEND, P_SYNC,
                                   P_SC_DIV, P_SC_AMOUNT, P_SC_GATE, P_SC_BARS, P_SC_TRIG, P_SC_HITS, P_SC_STEPS, P_SC_ROT,
                                   P_SC_EVOLVE, P_SC_ATTACK };
@@ -578,13 +595,73 @@ static pthread_mutex_t bio_mx = PTHREAD_MUTEX_INITIALIZER;
 static void aud_lock(void) { if (G.bio) pthread_mutex_lock(&bio_mx); else if (G.out_dev) SDL_LockAudioDevice(G.out_dev); }
 static void aud_unlock(void) { if (G.bio) pthread_mutex_unlock(&bio_mx); else if (G.out_dev) SDL_UnlockAudioDevice(G.out_dev); }
 
-/* brickio's audio thread: stereo in (when there is input) and out, at 48 kHz, in one call. The input
- * goes through the engine's own FIFO, as from SDL's capture callback */
-static void bio_process(const float *in, float *out, int frames, int have_input, void *ud)
+/* Multichannel (route.h). The main thread builds the routing from the settings and the pop-up's pairs
+ * (bio_route, each frame) and hands it over without tearing: two Routes, the one in use named by an
+ * atomic index. The other is only written once the audio thread has taken the newest (rt_seen), so it
+ * is never written while the audio thread may still be reading it */
+static Route rt_buf[2];
+static int rt_idx, rt_seen;              /* (__atomic: the index published, the one the audio thread took) */
+static RouteSettings rt_have;            /* what rt_buf[rt_idx] was built from (main thread) */
+static int rt_pending = 1;
+
+static void bio_route(void)
+{
+    RouteSettings want;
+    UaStatus a; ua_status(&a);
+    route_settings(&want, G.eng.p, a.in_pair, a.out_pair);
+    if (memcmp(&want, &rt_have, sizeof want)) rt_pending = 1, rt_have = want;
+    if (!rt_pending) return;
+    int cur = __atomic_load_n(&rt_idx, __ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&rt_seen, __ATOMIC_ACQUIRE) != cur) return;   /* the audio thread hasn't taken the last yet */
+    route_build(&rt_buf[!cur], &want);
+    __atomic_store_n(&rt_idx, !cur, __ATOMIC_RELEASE);
+    rt_pending = 0;
+    perf_log("AUDIO", "multichannel %s%s%s", want.mc ? "on: " : "off: the mix on the output pair, the shared input",
+             want.mc ? (want.out_layout == MC_OUT_STEREO_TRACKS ? "stereo tracks on 1-2 ... 7-8" : "the mix on 1-2, tracks 1-4 on 3-6") : "",
+             want.mc ? (want.in_mode == MC_IN_PER_TRACK ? ", each track its own input" : ", a shared input") : "");
+}
+
+/* the multichannel settings' rows: what's chosen, and whether this interface has it */
+static int mc_value(int id, char *o, size_t sz)
+{
+    if (id < P_MC || id > P_TRK_IN4) return 0;
+    int v = (int)(*pp(id) + 0.5f), in_ch = 2, out_ch = 2;
+    if (!G.bio) { snprintf(o, sz, "%s  (with brickio only: audio_path=sdl)", PD[id].labels[v]); return 1; }
+    UaStatus a; ua_status(&a);
+    in_ch = a.in_ch, out_ch = a.out_ch;
+    if (id == P_MC) snprintf(o, sz, "%s  (%s; in %d / out %d channels)", PD[id].labels[v],
+                             v ? "the layout below" : "1-2 the mix, as in stereo", in_ch, out_ch);
+    else if (id == P_MC_OUT) {
+        Route r; RouteSettings st;
+        route_settings(&st, G.eng.p, 0, 0); st.mc = 1;
+        route_build(&r, &st);
+        int fit = route_tracks_out(&r, out_ch);
+        if (fit < CD_TRACKS) snprintf(o, sz, "%s  (%d of the 4 tracks on this interface)", PD[id].labels[v], fit);
+        else snprintf(o, sz, "%s", PD[id].labels[v]);
+    } else if (id >= P_TRK_IN1) {
+        if (route_src_fits(v, in_ch)) snprintf(o, sz, "%s", PD[id].labels[v]);
+        else snprintf(o, sz, "%s  (not on this interface: silence)", PD[id].labels[v]);
+    } else snprintf(o, sz, "%s", PD[id].labels[v]);
+    return 1;
+}
+
+#define BIO_MAXFR 4096   /* brickio's most frames a call */
+static float bio_mix[BIO_MAXFR * 2], bio_trk[BIO_MAXFR * 2 * CD_TRACKS], bio_lanes[BIO_MAXFR * CD_LANES];
+
+/* brickio's audio thread: every channel in (when there is input) and out, at 48 kHz, in one call
+ * (UaConfig.process_mc). The input, routed into the engine's lanes, goes through its own FIFO, as from
+ * SDL's capture callback; the mix (and the tracks, multichannel) are routed into the output's channels.
+ * in_ch and out_ch can change with each call (a hot-plug): the routing reads them each time */
+static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, int frames, int have_input, void *ud)
 {
     Engine *e = ud;
     static int had_input, last_frames;
+    int ri = __atomic_load_n(&rt_idx, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&rt_seen, ri, __ATOMIC_RELEASE);
+    const Route *rt = &rt_buf[ri];
+    if (frames > BIO_MAXFR) frames = BIO_MAXFR;   /* (never: brickio's own limit) */
     uint64_t t0 = perf_audio_begin(frames);
+    if (have_input) route_input(rt, in, in_ch, bio_lanes, frames);
     pthread_mutex_lock(&bio_mx);
     if (frames != last_frames) {
         /* the buffer changed: the FIFO's target and the overdubs' latency follow it (the output's
@@ -596,12 +673,14 @@ static void bio_process(const float *in, float *out, int frames, int have_input,
     }
     if (have_input) {
         if (!had_input) e->in_restart = 1;
-        eng_push_input(e, in, frames);
+        eng_push_lanes(e, bio_lanes, frames);
     }
     had_input = have_input;
-    eng_render(e, out, frames);
+    e->trk_in = rt->per_track;
+    eng_render_mc(e, bio_mix, rt->need_trk ? bio_trk : NULL, frames);
     pthread_mutex_unlock(&bio_mx);
-    perf_audio_output(out, frames);
+    route_output(rt, bio_mix, rt->need_trk ? bio_trk : NULL, out, out_ch, frames);
+    perf_audio_output(bio_mix, frames);
     perf_audio_end(t0);
 }
 
@@ -617,8 +696,9 @@ static void bio_tick(void)
 {
     char nb[160];
     int notes = ua_tick();
-    for (int b = 1; b <= UA_NOTE_REOPEN; b <<= 1)
-        if ((notes & b) && ua_note_text(b, nb, sizeof nb)) toast(b == UA_NOTE_REOPEN, "%s", nb);
+    for (int b = 1; b <= UA_NOTE_LAST; b <<= 1)   /* (UA_NOTE_LAST: CLOCK ... NOT LOCKED, and any later notes) */
+        if ((notes & b) && ua_note_text(b, nb, sizeof nb)) toast(b == UA_NOTE_REOPEN || b == UA_NOTE_CLOCK, "%s", nb);
+    bio_route();
     UaStatus a;
     ua_status(&a);
     static char was_in[128];
@@ -2010,10 +2090,12 @@ static int sc_view(int id, float *tp)
     return -1;
 }
 
+static int mc_value(int id, char *o, size_t sz);
 static void value_str(int id, char *o, size_t sz)
 {
     float stp[P_TRACK_N]; int sid = sc_view(id, stp);
     const ParamDesc *d = &PD[id]; float v = *pp(id);
+    if (mc_value(id, o, sz)) return;
     switch (d->kind) {
     case K_ENUM: snprintf(o, sz, "%s", d->labels[(int)v]); break;
     case K_PCT:
@@ -2447,6 +2529,7 @@ static void grid_name(int id, char *o, size_t sz)
         { P_CLOCK_START, "Start in" }, { P_CLOCK_OUT, "Clock out" }, { P_START_OUT, "Start out" },
         { P_IN_DIV, "Ratio" }, { P_OUT_DIV, "Ratio" }, { P_REC_WAIT, "Rec waits" }, { P_SC_ROT, "Rotate" }, { P_SYNC, "Length" },
         { P_FX_SEND, "FX" }, { P_VERB_SEND, "Reverb" },
+        { P_MC, "Multi" }, { P_TRK_IN1, "Track 1" }, { P_TRK_IN2, "Track 2" }, { P_TRK_IN3, "Track 3" }, { P_TRK_IN4, "Track 4" },
         { P_SC_MODE, "Mode" }, { P_MSC_MODE, "Mode" }, { P_SC_DIV, "Slice" }, { P_MSC_DIV, "Slice" },
         { P_SC_TRIG, "Picks" }, { P_MSC_TRIG, "Picks" }, { P_SC_BARS, "Length" }, { P_MSC_BARS, "Length" },
         { P_SC_VAR, "Var" }, { P_MSC_VAR, "Var" }, { P_MSC_FB, "Fdbk" },
@@ -2472,6 +2555,9 @@ static int grid_off(int id)
     if (id == P_MSC_FB || id == P_MSC_FREEZE) return G.eng.p[P_MSC_MODE] < 0.5f;
     if (id == P_CLOCK_START || id == P_IN_DIV) return G.eng.p[P_CLOCK] < 0.5f;     /* no clock followed */
     if (id == P_START_OUT || id == P_OUT_DIV) return G.eng.p[P_CLOCK_OUT] < 0.5f;  /* none sent */
+    if (id == P_MC) return !G.bio;                                                  /* brickio only */
+    if (id == P_MC_OUT || id == P_MC_IN) return !G.bio || G.eng.p[P_MC] < 0.5f;
+    if (id >= P_TRK_IN1 && id <= P_TRK_IN4) return !G.bio || G.eng.p[P_MC] < 0.5f || G.eng.p[P_MC_IN] < 0.5f;
     return 0;
 }
 
@@ -2490,6 +2576,9 @@ static const char *const *grid_segs(int id, int *n)
     case P_SAVE_FMT: { static const char *const c[] = { "16-bit", "32 float" }; *n = 2; return c; }
     case P_IN_CHAN: { static const char *const c[] = { "Stereo", "Mono", "Left", "Right" }; *n = 4; return c; }
     case P_OUT_MONO: { static const char *const c[] = { "Stereo", "Mono" }; *n = 2; return c; }
+    case P_MC: *n = 2; return L_ONOFF;
+    case P_MC_OUT: { static const char *const c[] = { "Mix+trk", "Stereo" }; *n = 2; return c; }
+    case P_MC_IN: { static const char *const c[] = { "Shared", "Per track" }; *n = 2; return c; }
     case P_DECAY_MODE: *n = 2; return dec;
     case P_SYNC: *n = 2; return len;
     case P_SC_TRIG: case P_MSC_TRIG: *n = 2; return trig;
@@ -2507,6 +2596,12 @@ static void grid_value(int id, char *o, size_t sz)
     if (id == P_DLY_WOW_RATE) { snprintf(o, sz, "%.1fHz", *pp(id)); return; }
     if (id == P_SC_DIV || id == P_MSC_DIV) { snprintf(o, sz, "%s", L_SCDIV_SHORT[(int)*pp(id)]); return; }
     if (id == P_DLY_SYNC) { snprintf(o, sz, "%s", (int)*pp(id) ? L_DSYNC[(int)*pp(id)] : "Free"); char *b = strstr(o, " bar"); if (b) *b = 0; return; }
+    if (id >= P_TRK_IN1 && id <= P_TRK_IN4) {   /* "5-6", or "5-6 n/a" where the interface hasn't them */
+        int src = (int)(*pp(id) + 0.5f), in_ch = 2;
+        if (G.bio) { UaStatus a; ua_status(&a); in_ch = a.in_ch; }
+        snprintf(o, sz, "%s%s", route_src_name(src), route_src_fits(src, in_ch) ? "" : " n/a");
+        return;
+    }
     char v[300]; value_str(id, v, sizeof v);
     if (v[0] == '(') { snprintf(o, sz, "-"); return; }
     char *c = strstr(v, "  "); if (c) *c = 0;
@@ -3312,6 +3407,21 @@ static int selftest(const char *shot_dir)
         set_held(A_B, 1); set_held(A_B, 0);
         CHECK(!uap_is_open() && G.running, "B closes the pop-up");
     }
+    if (G.bio) { /* IO > MULTICHANNEL: on (the mix still on 1-2), then off again, each handed to the audio thread */
+        int row = 0;
+        while (PAGE_ROWS[PG_IO][row] != ROW_END && PAGE_ROWS[PG_IO][row] != P_MC) row++;
+        CHECK(PAGE_ROWS[PG_IO][row] == P_MC, "the Multichannel row on the IO tab");
+        G.page = PG_IO; G.sel_row[PG_IO] = row; WAITMS(50);
+        press(A_RIGHT); WAITMS(400);
+        const Route *r = &rt_buf[__atomic_load_n(&rt_idx, __ATOMIC_ACQUIRE)];
+        CHECK(e->p[P_MC] > 0.5f && r->need_trk && r->mix_base == 0 && __atomic_load_n(&rt_seen, __ATOMIC_ACQUIRE) == __atomic_load_n(&rt_idx, __ATOMIC_ACQUIRE),
+              "Multichannel on: the audio thread took the new routing (the mix on 1-2, the tracks on 3-6)");
+        CHECK(e->out_peak > 0.01f, "the mix still sounds on a stereo device with multichannel on");
+        SHOT("shot_multi");
+        press(A_LEFT); WAITMS(400);
+        r = &rt_buf[__atomic_load_n(&rt_idx, __ATOMIC_ACQUIRE)];
+        CHECK(e->p[P_MC] < 0.5f && !r->need_trk && !r->per_track, "Multichannel off again: the mix on the output pair, as in stereo");
+    }
     fprintf(stderr, "SELFTEST PASS (driver %s, xruns in %u)\n", SDL_GetCurrentAudioDriver(), (unsigned)e->overruns);
     return 0;
 }
@@ -3405,8 +3515,11 @@ int main(int argc, char **argv)
         static char audio_txt[512];
         const char *at = getenv("CONDUIT_AUDIO_TXT");
         snprintf(audio_txt, sizeof audio_txt, "%s", at && *at ? at : "audio.txt");
-        UaConfig ac = { .app = "CONDUIT", .speaker_guard = 0, .process = bio_process, .ud = &G.eng, .log = perf_log,
-                        .settings = audio_txt, .opened = bio_opened, .rate = CD_SR };
+        /* every channel to Conduit (process_mc): it routes them itself (route.c); multichannel off,
+         * the mix on the pop-up's output pair and the input from its input pair, as before */
+        bio_route();
+        UaConfig ac = { .app = "CONDUIT", .speaker_guard = 0, .process = NULL, .process_mc = bio_process_mc, .ud = &G.eng,
+                        .log = perf_log, .settings = audio_txt, .opened = bio_opened, .rate = CD_SR };
         ua_start(&ac);
         bio_tick();
     } else {
