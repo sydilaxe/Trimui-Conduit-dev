@@ -1363,11 +1363,11 @@ static void press(int a)
 {
     Uint32 now = SDL_GetTicks();
     if (now > G.confirm_until) { G.del_confirm = 0; G.clear_confirm = 0; }
-    if (a == A_L2 || a == A_R2) G.trig_used[a] = 0;
+    if (a == A_L2 || a == A_R2 || a == A_START) G.trig_used[a] = 0;
 
     if (G.held[A_SEL] && a != A_SEL) {
         switch (a) {
-        case A_START: save_all(); break;
+        case A_START: G.trig_used[A_START] = 1; save_all(); break;
         case A_Y: resample(G.sel); break;
         case A_B: do_undo(G.sel); break;
         case A_X:
@@ -1394,6 +1394,13 @@ static void press(int a)
             }
             break;
         }
+        return;
+    }
+
+    /* START held: the d-pad's left / right pick the track (front panel only); a tap plays / stops them all */
+    if (G.held[A_START] && a != A_START && a != A_MENU) {
+        G.trig_used[A_START] = 1;
+        if (a == A_LEFT || a == A_RIGHT) do_action(a == A_LEFT ? ACT_PREV : ACT_NEXT, G.sel);
         return;
     }
 
@@ -1442,15 +1449,17 @@ static void press(int a)
             toast(0, "Unmapped %s", G.tg[i].name);
         } else do_action(ACT_REVERSE, G.sel);
         break;
-    case A_START: save_all(); break;
     }
 }
 
-/* L2 / R2 tapped on their own pick the track (held, they're fine / coarse for the d-pad) */
+/* L2 / R2 tapped on their own pick the track (held, they're fine / coarse for the d-pad);
+ * START tapped on its own plays / stops every track (held, the d-pad's left / right pick the track) */
 static void release(int a)
 {
     if ((a == A_L2 || a == A_R2) && !G.trig_used[a] && !G.held[A_SEL] && SDL_GetTicks() - G.held_since[a] < 600)
         do_action(a == A_L2 ? ACT_PREV : ACT_NEXT, G.sel);
+    if (a == A_START && !G.trig_used[a] && !G.held[A_SEL] && SDL_GetTicks() - G.held_since[a] < 600)
+        play_all();
 }
 
 static void update_input(int a);
@@ -1511,7 +1520,7 @@ static void repeat_tick(void)
         do_action(ACT_ERASE, G.sel);
     }
     for (int a = A_UP; a <= A_RIGHT; a++)
-        if (G.held[a] && !G.held[A_SEL] && now >= G.next_rep[a]) {
+        if (G.held[a] && !G.held[A_SEL] && !G.held[A_START] && now >= G.next_rep[a]) {
             press(a);
             G.next_rep[a] = now + (now - G.held_since[a] > 1500 ? 25 : 65);
         }
@@ -3122,10 +3131,11 @@ static void draw(void)
 
     /* footer */
     if (!grid_on) fill(0, 728, SW, 40, C_PANEL, 255);
-    const char *hint = G.page == PG_FILES ? "A load into track   Y delete   B play   L2/R2 track   L1/R1 tab"
+    const char *hint = G.page == PG_FILES ? "A load into track   Y delete   B play   START+L/R track   L1/R1 tab"
         : G.page == PG_MIDI ? "A learn (move a knob / hit a pad)   Y unmap   B cancel   L1/R1 tab"
-        : G.held[A_SEL] ? "SEL+ START all  A trk  B undo  X erase  Y resamp  L2 mute  R2 all  UP fx  DN rev  RT xy  L1 scatter  R1 next"
-                        : "A rec  B play (hold: erase)  X dub  Y rev  L2/R2 track  START save  hold SELECT / MENU";
+        : G.held[A_SEL] ? "SEL+ START save  A trk  B undo  X erase  Y resamp  L2 mute  R2 all  UP fx  DN rev  RT xy  L1 scatter  R1 next"
+                        : G.held[A_START] ? "START+ LEFT/RIGHT track   (tap START: play / stop all)"
+                        : "A rec  B play (hold: erase)  X dub  Y rev  START+L/R track  START all  hold SELECT / MENU";
     if (grid && !G.held[A_SEL]) {
         /* the selected control in full, and how to work the page */
         int id = PAGE_ROWS[G.page][G.sel_row[G.page]];
@@ -3376,6 +3386,19 @@ static int selftest(const char *shot_dir)
     WAITMS(300);
     CHECK(trk(2)->playing && eng_track_synced(e, 2) && trk(2)->cycles == 1 && e->p[P_MSC_MODE] == SC_OFF && t1->p[P_MUTE] > 0.5f,
           "SELECT + Y: the mosaic resampled into track 3 as heard, a bar in sync, the others muted");
+    /* the front panel: START + left / right pick the track, a tap of START stops / plays every track */
+    {
+        Track *t3 = trk(2);
+        G.sel = 1;
+        set_held(A_START, 1); set_held(A_LEFT, 1); set_held(A_LEFT, 0);
+        CHECK(G.sel == 0, "START + LEFT selects the track before");
+        set_held(A_RIGHT, 1); set_held(A_RIGHT, 0); set_held(A_RIGHT, 1); set_held(A_RIGHT, 0); set_held(A_START, 0); WAITMS(150);
+        CHECK(G.sel == 2 && t1->playing && t2->playing && t3->playing, "START + RIGHT twice selects track 3; letting START go stops nothing");
+        set_held(A_START, 1); set_held(A_START, 0); WAITMS(150);
+        CHECK(!t1->playing && !t2->playing && !t3->playing, "a tap of START stops every track");
+        set_held(A_START, 1); set_held(A_START, 0); WAITMS(150);
+        CHECK(t1->playing && t2->playing && t3->playing, "another tap plays them all again");
+    }
     /* the update prompt, as if v9.9.9 were out: it takes the buttons (the tracks stay as they are), B closes it */
     {
         UpdateStatus *u = update_status();
