@@ -10,6 +10,10 @@ Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, 
 back in time with the bar), and holding **START** with **↑ / ↓** picks the track, so you don't have to reach for
 L2 / R2 (they still work). Saving the mix and the tracks has moved to **SELECT + START**.
 
+**New: name your saves.** After saving (SELECT + START, or SELECT + A for one track) a pop-up names the files
+and puts them in a folder inside `recordings/`, an existing one or a new one, on an on-screen keyboard. B keeps
+them as saved. FILES lists what's in the folders too.
+
 **New: multichannel (brickio 0.7.2).** Off by default, and with it off the sound is stereo as before. Turned on
 under **IO → MULTICHANNEL**, an interface with more channels (an MCHStreamer's 8 / 8, a MixPre) gets each
 track on its own output, *Mix + tracks* (1-2 the mix, 3-6 tracks 1-4) or *Stereo tracks* (1-2, 3-4, 5-6, 7-8),

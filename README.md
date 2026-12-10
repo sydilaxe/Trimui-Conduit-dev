@@ -95,12 +95,12 @@ Everything acts on the **selected track** (highlighted; hold START and press ↑
 | D-pad ↑↓ | Select setting: down a column, then on to the top of the next |
 | D-pad ←→ | Change value (hold **L2** for fine, **R2** for coarse) |
 | L1 / R1 | Switch tab: TRACK · SEQ · EFFECTS · SYNC · IO · MIDI · FILES |
-| SELECT + A | Save the selected track's window (raw) |
+| SELECT + A | Save the selected track's window (raw), then name it (below) |
 | SELECT + Y | Resample: print the mix (with FX) into the selected track; the tracks in it are muted |
 | SELECT + B | Undo on the selected track: the last overdub, then the one before (up to 16), or an erase |
 | SELECT + X | Erase the selected track (press twice) |
 | SELECT + L2 | Mute / unmute the selected track |
-| SELECT + START | Save the mix + every track |
+| SELECT + START | Save the mix + every track, then name them and pick the folder ([Saving](#saving)) |
 | SELECT + R2 | Play / stop all tracks |
 | SELECT + ↑ | FX send on / off for the selected track (back on at the amount it had) |
 | SELECT + ↓ | Reverb send on / off for the selected track (back on at the amount it had, 50% the first time) |
@@ -514,6 +514,22 @@ synced tracks take to come round together (1 and 3 bars: 3 bars), up to
 120 s, so you can drop them into a DAW and they line up. Load one back into a
 track from FILES and it fits the bar exactly. **SELECT + A** saves just the
 selected track's window, raw.
+
+**Naming a save:** after SELECT + START or SELECT + A, a pop-up offers a name
+for what was just saved (*TAKE-* and the time to start with) and the folder in
+`recordings/` it goes in:
+
+- **NAME:** A opens a keyboard (d-pad over the keys, A types, B / Y one back,
+  X a `-`, L1 / R1 move the cursor, START or OK done). A-Z, 0-9 and `-`, up to
+  24 characters.
+- **FOLDER:** left / right: *RECORDINGS* (the folder itself), the folders in it,
+  then *+ NEW* (A names it: *SAMPLES1* to start with).
+- **SAVE** (or START from any row) renames the files to `<NAME>_mix.wav`,
+  `<NAME>_t1.wav` … in that folder (`<NAME>-2` when the name is taken).
+  **CANCEL**, B or MENU keeps them as saved.
+
+The loops play on while it's up. FILES lists the folders' files too
+(`SAMPLES1/KICKS_t1.wav`). A save mapped to MIDI doesn't ask.
 
 If A and B feel swapped on your firmware, set `swap_ab=1` in `conduit.cfg`.
 Without an SDL controller mapping, Conduit falls back to raw joystick
