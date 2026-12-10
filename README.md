@@ -638,7 +638,9 @@ OUT CH / IN CH (the pair of a multichannel interface), BUFFER (AUTO or 32-2048 f
 running now**, AUTO's after it grew, as that interface's own, so the next start begins with one that works),
 LATENCY (the round trip, with a cable from the output to the input), AUDIO MODE (full speed, interrupts off the
 audio cores: OFF at once, ON from the next start) and DRIVER (brickio's newer USB audio driver or the kernel's
-own, from the next start); below them what runs. Every choice is kept in `audio.txt` for the next time;
+own, from the next start); then, under CONDUIT, **MULTICHANNEL**: one press for IO > Multi and Outputs together,
+left / right stepping OFF, MIX + TRACKS and STEREO TRACKS (the track inputs stay on the IO tab); below them what
+runs. Every choice is kept in `audio.txt` for the next time (MULTICHANNEL in `conduit.cfg`, as on the IO tab);
 `CONDUIT_TUNE`, `CONDUIT_DRIVER` and `CONDUIT_BUFFER` in `launch.sh` still win. The IO tab keeps its own
 device rows.
 
