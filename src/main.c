@@ -645,6 +645,32 @@ static int mc_value(int id, char *o, size_t sz)
     return 1;
 }
 
+/* the audio pop-up's one row of Conduit's own (brickio 0.7.3): MULTICHANNEL as a one-press preset, OFF, MIX +
+ * TRACKS or STEREO TRACKS: IO > Multichannel and Outputs together. The track inputs stay on the IO page */
+static void pop_mc_set(int on, int layout)
+{
+    G.eng.p[P_MC] = (float)on;
+    if (on) G.eng.p[P_MC_OUT] = (float)layout;
+}
+static void pop_off(void *ud) { (void)ud; pop_mc_set(0, 0); }
+static void pop_tracks(void *ud) { (void)ud; pop_mc_set(1, MC_OUT_MIX_TRACKS); }
+static void pop_stereo(void *ud) { (void)ud; pop_mc_set(1, MC_OUT_STEREO_TRACKS); }
+static int pop_which(void *ud)
+{
+    (void)ud;
+    return G.eng.p[P_MC] < 0.5f ? 0 : G.eng.p[P_MC_OUT] > 0.5f ? 2 : 1;
+}
+static const UapPreset POP_MC[] = { { "OFF: THE MIX ON OUT CH", pop_off }, { "MIX + TRACKS", pop_tracks },
+                                    { "STEREO TRACKS", pop_stereo } };
+static const UapPresets pop_mc = { POP_MC, 3, pop_which, NULL };
+static void pop_mc_value(char *b, int n, void *ud)
+{
+    uap_preset_value(b, n, ud);
+    size_t l = strlen(b);
+    if (G.eng.p[P_MC] > 0.5f) snprintf(b + l, (size_t)n - l, "  (inputs: IO page)");
+}
+static const UapRow POP_ROWS[] = { { "MULTICHANNEL", pop_mc_value, uap_preset_adjust, NULL, (void *)&pop_mc, 0 } };
+
 #define BIO_MAXFR 4096   /* brickio's most frames a call */
 static float bio_mix[BIO_MAXFR * 2], bio_trk[BIO_MAXFR * 2 * CD_TRACKS], bio_lanes[BIO_MAXFR * CD_LANES];
 
@@ -3421,6 +3447,16 @@ static int selftest(const char *shot_dir)
         press(A_LEFT); WAITMS(400);
         r = &rt_buf[__atomic_load_n(&rt_idx, __ATOMIC_ACQUIRE)];
         CHECK(e->p[P_MC] < 0.5f && !r->need_trk && !r->per_track, "Multichannel off again: the mix on the output pair, as in stereo");
+        /* the pop-up's MULTICHANNEL row: a preset, OFF -> MIX + TRACKS -> STEREO TRACKS -> OFF */
+        char pv[96];
+        POP_ROWS[0].adjust(+1, POP_ROWS[0].ud);
+        CHECK(e->p[P_MC] > 0.5f && e->p[P_MC_OUT] < 0.5f, "the pop-up's MULTICHANNEL: MIX + TRACKS");
+        POP_ROWS[0].adjust(+1, POP_ROWS[0].ud);
+        POP_ROWS[0].value(pv, sizeof pv, POP_ROWS[0].ud);
+        CHECK(e->p[P_MC_OUT] > 0.5f && !strcmp(pv, "STEREO TRACKS  (inputs: IO page)"), "... STEREO TRACKS");
+        POP_ROWS[0].adjust(+1, POP_ROWS[0].ud);
+        CHECK(e->p[P_MC] < 0.5f, "... and OFF again");
+        e->p[P_MC_OUT] = 0; WAITMS(100);
     }
     fprintf(stderr, "SELFTEST PASS (driver %s, xruns in %u)\n", SDL_GetCurrentAudioDriver(), (unsigned)e->overruns);
     return 0;
@@ -3472,6 +3508,7 @@ int main(int argc, char **argv)
         const char *at = getenv("CONDUIT_AUDIO_TXT");
         ua_settings(at && *at ? at : "audio.txt");
         uap_set_title("Conduit");
+        uap_set_rows("CONDUIT", POP_ROWS, 1);
         ua_pin("CONDUIT");
     }   /* the audio threads get cores of their own: before SDL's threads and MIDI's start */
     /* the self-updater: on by default on the TrimUI; CONDUIT_UPDATE=0 (in launch.sh) turns it off,
