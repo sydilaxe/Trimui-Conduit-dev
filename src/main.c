@@ -14,6 +14,7 @@
 #include "usbaudio.h"   /* lib/brickio: the TrimUI apps' shared USB audio */
 #include "uapanel.h"    /* lib/brickio: the audio pop-up every app shares (hold MENU) */
 #include "namepop.h"    /* lib/brickio: the name pop-up (name a save, and the folder it goes in) */
+#include "samplefs.h"   /* lib/brickio: sample names, folders and listing, the same in every app */
 #include "route.h"      /* multichannel: brickio's channels to and from the engine's lanes */
 
 #include <ctype.h>
@@ -399,49 +400,12 @@ static void stamp_base(char *out, size_t sz, const char *probe_suffix)
     }
 }
 
-typedef struct { char name[256]; long size; time_t mtime; } FileEnt;
-static int cmp_newest(const void *a, const void *b)
-{
-    const FileEnt *x = a, *y = b;
-    if (x->mtime != y->mtime) return x->mtime < y->mtime ? 1 : -1;
-    return strcmp(y->name, x->name);
-}
-
-/* the WAVs in recordings/ (sub "") or in one of its folders (as "FOLDER/name.wav") */
-static int scan_dir(FileEnt *ents, int n, const char *sub)
-{
-    char dp[700];
-    snprintf(dp, sizeof dp, "%s%s%s", G.rec_dir, *sub ? "/" : "", sub);
-    DIR *d = opendir(dp);
-    if (!d) return n;
-    struct dirent *de;
-    while ((de = readdir(d)) && n < MAX_FILES) {
-        size_t l = strlen(de->d_name);
-        if (l > 200 || de->d_name[0] == '.') continue;
-        char p[1000]; struct stat st;
-        snprintf(p, sizeof p, "%s/%s", dp, de->d_name);
-        if (stat(p, &st)) continue;
-        if (S_ISDIR(st.st_mode)) {
-            if (!*sub && strlen(de->d_name) <= NP_NAME_MAX) { char s2[64]; snprintf(s2, sizeof s2, "%s", de->d_name); n = scan_dir(ents, n, s2); }
-            continue;
-        }
-        if (l < 5 || strcasecmp(de->d_name + l - 4, ".wav")) continue;
-        snprintf(ents[n].name, 256, "%s%s%s", sub, *sub ? "/" : "", de->d_name);
-        ents[n].size = (long)st.st_size; ents[n].mtime = st.st_mtime;
-        n++;
-    }
-    closedir(d);
-    return n;
-}
-
-/* newest first, the folders' too */
+/* the WAVs in recordings/ and in its folders ("FOLDER/name.wav"), newest first (brickio's samplefs) */
 static void scan_files(void)
 {
-    static FileEnt ents[MAX_FILES];
-    G.nfiles = 0;
-    int n = scan_dir(ents, 0, "");
-    qsort(ents, n, sizeof ents[0], cmp_newest);
-    for (int i = 0; i < n; i++) { memcpy(G.files[i], ents[i].name, 256); G.fsize[i] = ents[i].size; }
+    static SfsEntry ents[MAX_FILES];
+    int n = sfs_list_wavs(G.rec_dir, ents, MAX_FILES, SFS_NEWEST);
+    for (int i = 0; i < n; i++) { snprintf(G.files[i], sizeof G.files[i], "%.*s", SFS_REL - 1, ents[i].rel); G.fsize[i] = (long)ents[i].size; }
     G.nfiles = n;
     if (G.sel_row[PG_FILES] >= G.nfiles) G.sel_row[PG_FILES] = G.nfiles ? G.nfiles - 1 : 0;
 }
@@ -1002,78 +966,42 @@ static int save_track(int k)
 
 /* ---------------------------------------------- the name pop-up (after a save from the buttons) */
 
-#define NP_ROOT "RECORDINGS"   /* the first folder offered: recordings/ itself */
-static char np_folders[NP_FOLDERS_MAX][NP_NAME_MAX + 1];
-static int np_nfolders;
+/* recordings/ itself first, then its folders, + NEW as SAMPLES<n>: brickio's samplefs (docs/samples.md there) */
+static SfsPick np_pick;
 
 /* name what was just saved, and the folder in recordings/ it goes in (what it is in now: recordings/ itself) */
 static void name_open(void)
 {
     if (!saved.n) return;
-    np_nfolders = 0;
-    snprintf(np_folders[np_nfolders++], sizeof np_folders[0], NP_ROOT);
-    DIR *d = opendir(G.rec_dir);
-    struct dirent *de;
-    while (d && (de = readdir(d)) && np_nfolders < NP_FOLDERS_MAX) {
-        char p[1000], fit_[NP_NAME_MAX + 1]; struct stat st;
-        if (de->d_name[0] == '.') continue;
-        snprintf(p, sizeof p, "%s/%s", G.rec_dir, de->d_name);
-        if (stat(p, &st) || !S_ISDIR(st.st_mode)) continue;
-        np_fit(fit_, sizeof fit_, de->d_name, NP_NAME_MAX);
-        if (strcmp(fit_, de->d_name)) continue;   /* only the folders the pop-up could have made */
-        snprintf(np_folders[np_nfolders++], sizeof np_folders[0], "%.*s", NP_NAME_MAX, de->d_name);
-    }
-    if (d) closedir(d);
-    /* sorted after recordings/ itself */
-    qsort(np_folders + 1, (size_t)(np_nfolders - 1), sizeof np_folders[0], (int (*)(const void *, const void *))strcmp);
-    const char *fl[NP_FOLDERS_MAX];
-    for (int i = 0; i < np_nfolders; i++) fl[i] = np_folders[i];
-    char fresh[NP_NAME_MAX + 1] = "SAMPLES";
-    for (int k = 1; k < 1000; k++) {
-        char p[800]; struct stat st;
-        snprintf(fresh, sizeof fresh, "SAMPLES%d", k);
-        snprintf(p, sizeof p, "%s/%s", G.rec_dir, fresh);
-        if (stat(p, &st)) break;
-    }
-    /* the name to start from: TAKE-<time> (the stamp's hour, minute and second) */
-    const char *b = strrchr(saved.base, '/'); b = b ? b + 1 : saved.base;
-    const char *u = strchr(b, '_'); u = u ? strchr(u + 1, '_') : NULL;
-    char nm[NP_NAME_MAX + 1]; snprintf(nm, sizeof nm, "TAKE-%.6s", u ? u + 1 : "1");
+    sfs_pick_scan(&np_pick, G.rec_dir, "RECORDINGS", "SAMPLES");
+    char nm[NP_NAME_MAX + 1];
+    sfs_stamp_name(nm, sizeof nm, "TAKE", time(NULL));
     char title[64];
     if (saved.n == 1) snprintf(title, sizeof title, "NAME THE SAVED TRACK %s", saved.sfx[0] + 1);
     else snprintf(title, sizeof title, "NAME THE SAVED MIX + %d TRACK%s", saved.n - 1, saved.n == 2 ? "" : "S");
-    NpOpen o = { title, nm, fl, np_nfolders, 0, 1, fresh };
-    np_open(&o);
+    sfs_pick_open(&np_pick, title, nm, 0);
 }
 
 /* move and rename what was saved: <folder>/<NAME>_<sfx>.wav (NAME-2 ... when that's taken) */
 static void name_saved(void)
 {
-    char nm[NP_NAME_MAX + 1], nf[NP_NAME_MAX + 1], dir[700], to[800], err[128] = "";
-    int fo = 0;
-    np_result(nm, sizeof nm, &fo, nf, sizeof nf);
-    if (!saved.n || !*nm) return;
-    const char *sub = fo == -1 ? nf : fo > 0 && fo < np_nfolders ? np_folders[fo] : "";
-    snprintf(dir, sizeof dir, "%s%s%s", G.rec_dir, *sub ? "/" : "", sub);
-    if (*sub && mkdir(dir, 0755) && errno != EEXIST) { toast(1, "Can't make the folder %s: %s", sub, strerror(errno)); return; }
+    char nm[NP_NAME_MAX + 1], sub[NP_NAME_MAX + 1], dir[SFS_PATH], err[128] = "";
+    if (!saved.n) return;
+    int r = sfs_pick_result(&np_pick, nm, sizeof nm, dir, sizeof dir, sub, sizeof sub, NULL, NULL);
+    if (r) { toast(1, "Can't make the folder: %s", strerror(r)); return; }
+    if (!*nm) return;
     /* a name none of the files takes yet */
-    char name[NP_NAME_MAX + 8];
-    for (int i = 1; i < 100; i++) {
-        if (i == 1) snprintf(name, sizeof name, "%s", nm); else snprintf(name, sizeof name, "%s-%d", nm, i);
-        int taken = 0; struct stat st;
-        for (int j = 0; j < saved.n && !taken; j++) {
-            snprintf(to, sizeof to, "%s/%s_%s.wav", dir, name, saved.sfx[j]);
-            taken = stat(to, &st) == 0;
-        }
-        if (!taken) break;
-    }
+    char tails[CD_TRACKS + 1][16], name[NP_NAME_MAX + 1];
+    const char *tl[CD_TRACKS + 1];
+    for (int j = 0; j < saved.n; j++) { snprintf(tails[j], sizeof tails[j], "_%s.wav", saved.sfx[j]); tl[j] = tails[j]; }
+    if (sfs_free_name(dir, nm, tl, saved.n, name, sizeof name)) { toast(1, "%s is taken there", nm); return; }
     int moved = 0;
     for (int j = 0; j < saved.n; j++) {
         char from[700];
         snprintf(from, sizeof from, "%s_%s.wav", saved.base, saved.sfx[j]);
-        snprintf(to, sizeof to, "%s/%s_%s.wav", dir, name, saved.sfx[j]);
-        if (rename(from, to) == 0) moved++;
-        else if (!*err) snprintf(err, sizeof err, "%s", strerror(errno));
+        int e = sfs_move(from, dir, name, tails[j], NULL, 0);
+        if (!e) moved++;
+        else if (!*err) snprintf(err, sizeof err, "%s", strerror(e));
     }
     sync();
     saved.n = 0;
