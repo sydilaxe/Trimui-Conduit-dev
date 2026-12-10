@@ -81,7 +81,7 @@ built for **MustardOS (muOS)**, without Python or extra libraries.
 
 ## Controls
 
-Everything acts on the **selected track** (highlighted; hold START and press ← / → to change it, or tap L2 / R2).
+Everything acts on the **selected track** (highlighted; hold START and press ↑ / ↓ to change it, or tap L2 / R2).
 
 | Button | Action |
 |---|---|
@@ -90,7 +90,7 @@ Everything acts on the **selected track** (highlighted; hold START and press ←
 | X | Overdub on / off: play over the loop while it keeps going; what you play is added to it |
 | Y | Reverse. FILES: delete (press twice). MIDI: unmap |
 | START (tap) | Play / stop all tracks (synced tracks come back in time with the bar) |
-| START + ← / → | Previous / next track (front panel only: hold START, tap the d-pad) |
+| START + ↑ / ↓ | Track above / below (hold START, tap the d-pad; on its own the d-pad still moves through the settings) |
 | L2 / R2 (tap) | Previous / next track |
 | D-pad ↑↓ | Select setting: down a column, then on to the top of the next |
 | D-pad ←→ | Change value (hold **L2** for fine, **R2** for coarse) |
@@ -264,7 +264,7 @@ The **EFFECTS** tab holds everything after the tracks, in five columns:
 
 Scatter cuts a track's loop window into slices and plays them in a pattern,
 like a DJ's scatter effect, or granular playback with long grains. Its
-settings are on the **SEQ** tab, for the selected track (START + ← / → or L2/R2 picks
+settings are on the **SEQ** tab, for the selected track (START + ↑ / ↓ or L2/R2 picks
 another). On that tab each track's lane shows the steps of the bar it's
 playing, as on a step sequencer:
 

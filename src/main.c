@@ -1397,10 +1397,11 @@ static void press(int a)
         return;
     }
 
-    /* START held: the d-pad's left / right pick the track (front panel only); a tap plays / stops them all */
+    /* START held: the d-pad's up / down pick the track, as the lanes are stacked (front panel only);
+     * a tap plays / stops them all */
     if (G.held[A_START] && a != A_START && a != A_MENU) {
         G.trig_used[A_START] = 1;
-        if (a == A_LEFT || a == A_RIGHT) do_action(a == A_LEFT ? ACT_PREV : ACT_NEXT, G.sel);
+        if (a == A_UP || a == A_DOWN) do_action(a == A_UP ? ACT_PREV : ACT_NEXT, G.sel);
         return;
     }
 
@@ -1453,7 +1454,7 @@ static void press(int a)
 }
 
 /* L2 / R2 tapped on their own pick the track (held, they're fine / coarse for the d-pad);
- * START tapped on its own plays / stops every track (held, the d-pad's left / right pick the track) */
+ * START tapped on its own plays / stops every track (held, the d-pad's up / down pick the track) */
 static void release(int a)
 {
     if ((a == A_L2 || a == A_R2) && !G.trig_used[a] && !G.held[A_SEL] && SDL_GetTicks() - G.held_since[a] < 600)
@@ -3131,11 +3132,11 @@ static void draw(void)
 
     /* footer */
     if (!grid_on) fill(0, 728, SW, 40, C_PANEL, 255);
-    const char *hint = G.page == PG_FILES ? "A load into track   Y delete   B play   START+L/R track   L1/R1 tab"
+    const char *hint = G.page == PG_FILES ? "A load into track   Y delete   B play   START+UP/DN track   L1/R1 tab"
         : G.page == PG_MIDI ? "A learn (move a knob / hit a pad)   Y unmap   B cancel   L1/R1 tab"
         : G.held[A_SEL] ? "SEL+ START save  A trk  B undo  X erase  Y resamp  L2 mute  R2 all  UP fx  DN rev  RT xy  L1 scatter  R1 next"
-                        : G.held[A_START] ? "START+ LEFT/RIGHT track   (tap START: play / stop all)"
-                        : "A rec  B play (hold: erase)  X dub  Y rev  START+L/R track  START all  hold SELECT / MENU";
+                        : G.held[A_START] ? "START+ UP/DOWN track   (tap START: play / stop all)"
+                        : "A rec  B play (hold: erase)  X dub  Y rev  START+UP/DN track  START all  hold SELECT / MENU";
     if (grid && !G.held[A_SEL]) {
         /* the selected control in full, and how to work the page */
         int id = PAGE_ROWS[G.page][G.sel_row[G.page]];
@@ -3386,14 +3387,16 @@ static int selftest(const char *shot_dir)
     WAITMS(300);
     CHECK(trk(2)->playing && eng_track_synced(e, 2) && trk(2)->cycles == 1 && e->p[P_MSC_MODE] == SC_OFF && t1->p[P_MUTE] > 0.5f,
           "SELECT + Y: the mosaic resampled into track 3 as heard, a bar in sync, the others muted");
-    /* the front panel: START + left / right pick the track, a tap of START stops / plays every track */
+    /* the front panel: START + up / down pick the track, a tap of START stops / plays every track */
     {
         Track *t3 = trk(2);
         G.sel = 1;
-        set_held(A_START, 1); set_held(A_LEFT, 1); set_held(A_LEFT, 0);
-        CHECK(G.sel == 0, "START + LEFT selects the track before");
-        set_held(A_RIGHT, 1); set_held(A_RIGHT, 0); set_held(A_RIGHT, 1); set_held(A_RIGHT, 0); set_held(A_START, 0); WAITMS(150);
-        CHECK(G.sel == 2 && t1->playing && t2->playing && t3->playing, "START + RIGHT twice selects track 3; letting START go stops nothing");
+        int row0 = G.sel_row[G.page];
+        set_held(A_START, 1); set_held(A_UP, 1); set_held(A_UP, 0);
+        CHECK(G.sel == 0 && G.sel_row[G.page] == row0, "START + UP selects the track above (the setting stays)");
+        set_held(A_DOWN, 1); set_held(A_DOWN, 0); set_held(A_DOWN, 1); set_held(A_DOWN, 0); set_held(A_START, 0); WAITMS(150);
+        CHECK(G.sel == 2 && G.sel_row[G.page] == row0 && t1->playing && t2->playing && t3->playing,
+              "START + DOWN twice selects track 3; letting START go stops nothing");
         set_held(A_START, 1); set_held(A_START, 0); WAITMS(150);
         CHECK(!t1->playing && !t2->playing && !t3->playing, "a tap of START stops every track");
         set_held(A_START, 1); set_held(A_START, 0); WAITMS(150);
