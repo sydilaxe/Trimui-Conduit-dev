@@ -13,8 +13,12 @@ leader sending clock and where its sound is through usbfs), or it follows one th
 only; MIDI is read from the kernel's raw devices (`/dev/snd/midiC*D*`), with no extra libraries.
 The sound goes through `lib/brickio` (the TrimUI apps' shared USB audio, a copy of sydilaxe/Brickio-dev's
 `src/` at the commit in `lib/brickio/BRICKIO_VERSION`; update it with Brickio-dev's `tools/brickio-sync.sh`,
-never by editing it here): `usbaudio.c` opens the devices and calls `bio_process` in `src/main.c`, which
-feeds the engine's input FIFO and renders, holding `bio_mx`. The main thread changes the engine under
+never by editing it here): `usbaudio.c` opens the devices and calls `bio_process_mc` in `src/main.c` with
+every channel (`UaConfig.process_mc`; `in_ch` / `out_ch` can change with each call), which routes them
+(`src/route.c`, a Route handed over by `bio_route` without tearing: two buffers and an atomic index) into the
+engine's input FIFO lanes, renders holding `bio_mx`, and routes the mix (and, multichannel, the tracks) out.
+Multichannel off, that is exactly brickio's old stereo path (`tests/test_route.c` checks it sample for
+sample); keep it so. The main thread changes the engine under
 `aud_lock()` (that mutex, or SDL's device lock on the old path). `audio_path=sdl` in `conduit.cfg` (or
 `CONDUIT_AUDIO_PATH=sdl`) keeps the old SDL path, `open_input` / `open_output`: keep both working, and
 `make test-e2e` passing on both.
@@ -52,7 +56,7 @@ HINT. When you add a long operation, set `perf_where` (or call `busy_note`), so 
 was. `Apps/Conduit/sysinfo.sh` is the TrimUI apps' shared system report: keep it byte for byte the same
 as HI5's. `make` also links `build/trimui/conduit.debug`, unstripped, for reading a CRASH.
 
-`make test` runs the engine, MIDI parser and WAV unit tests (ASan/UBSan); `make test-e2e` runs the
+`make test` runs the engine, routing, MIDI parser and WAV unit tests (ASan/UBSan); `make test-e2e` runs the
 desktop build headless on SDL's disk audio driver (`tests/e2e.sh`: two synced tracks, FX, overdub,
 save, resample, reload, and MIDI clock and learning through a FIFO given as `CONDUIT_MIDI_DEV`; then
 that every kind of log line appeared, a crash is logged with `--crash-test`, and SIGTERM closes cleanly). Keep both

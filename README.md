@@ -28,6 +28,11 @@ built for **MustardOS (muOS)**, without Python or extra libraries.
   [Troubleshooting](#troubleshooting)).
   **IO → Channels** takes the input as stereo, summed to mono, or from one
   side only; **IO → Output** plays the mix in stereo or mono.
+- **Multichannel** (brickio 0.7.2, off by default): on an interface with more channels (an
+  MCHStreamer's 8 / 8, a MixPre), each track can have its own output and its own input. **IO →
+  MULTICHANNEL**: *Mix + tracks* (1-2 the mix, 3-6 tracks 1-4, mono) or *Stereo tracks* (tracks
+  1-4 on 1-2, 3-4, 5-6, 7-8, no mix); and the tracks' input *Shared* or *Per track* (a mono
+  channel 1-8 or a pair each). Off, it is stereo as before. See [Multichannel](#multichannel).
 - **Scatter and SEQ:** cut a track's loop into slices on the beat (from a
   bar to a 64th, with triplets and dotted values) and play them in a pattern: a Euclidean rhythm (or
   chance) picks steps to shuffle, stutter, reverse, chop or turn into
@@ -573,7 +578,7 @@ Each line in `log.txt` starts with the seconds since Conduit started and a tag:
 | Tag | When | What |
 |---|---|---|
 | `SYS` | at start | The firmware, board, build, processor, memory, kernel, SDL and its drivers. |
-| `AUDIO` | as it happens | The audio path (brickio or SDL). A sound device opened, closed, came or went, and what brickio decided: DIRECT or the shared path, DUPLEX and how much it really holds (`DUPLEX holds N frames out and M in`: the round trip, the interface aside), the buffer growing, a device reopened. The output stopping (silence) and coming back. |
+| `AUDIO` | as it happens | The audio path (brickio or SDL). A sound device opened, closed, came or went, and what brickio decided: DIRECT or the shared path, DUPLEX and how much it really holds (`DUPLEX holds N frames out and M in`: the round trip, the interface aside), the buffer growing, a device reopened. The output stopping (silence) and coming back. Multichannel on or off, and its layout. |
 | `LATENCY` | after IO → Latency test | The round trip measured through a cable from the output to the input, the interface included. |
 | `STAT` | every 10 s | Audio load (how much of each buffer's time the sound took to make), dropouts, late callbacks, clicks, the screen's frame rate, the processor's clock and temperature. |
 | `PROC` | every 10 s | Processor time for the app and its busiest threads, memory, page faults. |
@@ -667,6 +672,39 @@ Both are kept between runs and can be mapped to MIDI.
 - USB MIDI comes with the same driver (it appears as `/dev/snd/midiC*D*`);
   `conduit_diag.sh` lists the MIDI devices too.
 
+**An interface's clock source** (brickio 0.7.2): an interface with more than one, as the MCHStreamer
+(its own clock, or its ADAT input's), shows a **CLOCK** row in the audio pop-up. It is kept in `audio.txt`
+as `clock@<vendor:product>=internal` or `=adat`, and **CLOCK … NOT LOCKED** comes up (and is logged) when the
+chosen source has no signal: with ADAT, the device on the other end of the optical cable must be on and
+sending. Brickio 0.7.2 also knows good buffer settings for the MCHStreamer ADAT, MixPre-6 II, bluebox and
+OP-Z, keeps interfaces whose USB packets are shorter than 1 ms on the Brick's own driver, and its newer
+driver (`snd-usb-audio-bk.ko`) no longer fails with "open: Invalid argument" on high-speed interfaces.
+
+### Multichannel
+
+Off by default, kept in `conduit.cfg` (`multichannel=`, `mc_outputs=`, `mc_track_inputs=`,
+`t1_input=` ... `t4_input=`), and only with brickio (not with `audio_path=sdl`). Everything runs at 48 kHz.
+On the **IO** tab, under **MULTICHANNEL**:
+
+| Row | Choices |
+| --- | --- |
+| **Multi** | *Off*: channels 1-2 carry the mix, and the input is the pair chosen in the pop-up (IN CH / OUT CH), exactly as in stereo. *On*: the layout below. The footer shows the channels the interface has, in and out. |
+| **Outputs** | *Mix + tracks*: 1-2 the mix (everything, as heard), 3-6 tracks 1-4, each in mono. *Stereo tracks*: tracks 1-4 on 1-2, 3-4, 5-6, 7-8, and no mix. |
+| **Track inputs** | *Shared*: every track records from 1-2 (or the pair chosen in the pop-up). *Per track*: each track records from its own input, below. |
+| **Track 1-4** | Each track's own input with *Per track*: a mono channel (1-8, on both sides of the track) or a pair (1-2, 3-4, 5-6, 7-8). By default 1-2, 3-4, 5-6, 7-8. |
+
+- **A track's output** is the track after its volume, pan, mute and fades, before the FX and reverb sends take
+  their part (as the stems a mixdown saves), times **Master**, and rounded off as the mix is. The master FX,
+  the reverb, the master scatter and the monitored input are on the mix only.
+- **Fewer channels than the layout:** a track whose output channels the interface hasn't is left out (with
+  *Mix + tracks* it is in the mix all the same; with *Stereo tracks* there is no mix, so on a stereo interface
+  only track 1 is heard); the **Outputs** row says how many of the 4 tracks fit. A track input the interface
+  hasn't records silence, and its row says **n/a** ("not on this interface"). The channels are read again when
+  an interface is plugged in or swapped.
+- **Per track** records each track's input dry, with **Input gain**; **Channels** and **Record live input**
+  apply to the shared input. **Rec trigger: Level** listens to the track's own input. What's monitored
+  (**Input monitor**) is the shared input.
+
 ## Build
 
 ```sh
@@ -715,6 +753,7 @@ src/main.c          UI, input (buttons, sticks, MIDI map), devices, save/load, s
 src/applog.c        the log (log.txt): timestamps, stderr, STAT / HW / INPUT, the monitor thread, crashes
 src/update.c, net.c self-update: GitHub's latest release, the download and unzip; HTTPS (Mbed TLS)
 src/dsp.c           engine: input FIFO, four tracks, sync transport (MIDI clock, the USB link), overdub/undo, FX, mixdown
+src/route.c         multichannel: brickio's channels into the engine's lanes, the mix and tracks out to the channels
 src/midi.c          USB MIDI in and clock out: raw ALSA devices, parser, reader thread; the USB link's leader side
 src/link.c          the clock link between Bricks: the bottom port as a USB gadget (configfs, FunctionFS), finding followers
 src/verb.c          the reverb send: tone, pre-delay, the Bloom, width, level
