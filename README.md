@@ -81,7 +81,7 @@ built for **MustardOS (muOS)**, without Python or extra libraries.
 
 ## Controls
 
-Everything acts on the **selected track** (highlighted; L2 / R2 to change it).
+Everything acts on the **selected track** (highlighted; hold START and press ↑ / ↓ to change it, or tap L2 / R2).
 
 | Button | Action |
 |---|---|
@@ -89,16 +89,18 @@ Everything acts on the **selected track** (highlighted; L2 / R2 to change it).
 | B | Play / stop the track. **Hold for 1 s:** stop and erase it (nothing new is recorded) |
 | X | Overdub on / off: play over the loop while it keeps going; what you play is added to it |
 | Y | Reverse. FILES: delete (press twice). MIDI: unmap |
+| START (tap) | Play / stop all tracks (synced tracks come back in time with the bar) |
+| START + ↑ / ↓ | Track above / below (hold START, tap the d-pad; on its own the d-pad still moves through the settings) |
 | L2 / R2 (tap) | Previous / next track |
-| START | Save the mix + every track |
 | D-pad ↑↓ | Select setting: down a column, then on to the top of the next |
 | D-pad ←→ | Change value (hold **L2** for fine, **R2** for coarse) |
 | L1 / R1 | Switch tab: TRACK · SEQ · EFFECTS · SYNC · IO · MIDI · FILES |
-| SELECT + A | Save the selected track's window (raw) |
+| SELECT + A | Save the selected track's window (raw), then name it (below) |
 | SELECT + Y | Resample: print the mix (with FX) into the selected track; the tracks in it are muted |
 | SELECT + B | Undo on the selected track: the last overdub, then the one before (up to 16), or an erase |
 | SELECT + X | Erase the selected track (press twice) |
 | SELECT + L2 | Mute / unmute the selected track |
+| SELECT + START | Save the mix + every track, then name them and pick the folder ([Saving](#saving)) |
 | SELECT + R2 | Play / stop all tracks |
 | SELECT + ↑ | FX send on / off for the selected track (back on at the amount it had) |
 | SELECT + ↓ | Reverb send on / off for the selected track (back on at the amount it had, 50% the first time) |
@@ -262,7 +264,7 @@ The **EFFECTS** tab holds everything after the tracks, in five columns:
 
 Scatter cuts a track's loop window into slices and plays them in a pattern,
 like a DJ's scatter effect, or granular playback with long grains. Its
-settings are on the **SEQ** tab, for the selected track (L2/R2 picks
+settings are on the **SEQ** tab, for the selected track (START + ↑ / ↓ or L2/R2 picks
 another). On that tab each track's lane shows the steps of the bar it's
 playing, as on a step sequencer:
 
@@ -505,13 +507,29 @@ shows the last MIDI message received.
 
 ### Saving
 
-**START** saves `conduit_<date>_<time>_mix.wav` (the mix through the FX and
+**SELECT + START** saves `conduit_<date>_<time>_mix.wav` (the mix through the FX and
 Master volume) and `..._t1.wav` … `_t4.wav` (each track with its volume and
 pan, no FX, muted ones too). They all start at bar 1 and run as long as the
 synced tracks take to come round together (1 and 3 bars: 3 bars), up to
 120 s, so you can drop them into a DAW and they line up. Load one back into a
 track from FILES and it fits the bar exactly. **SELECT + A** saves just the
 selected track's window, raw.
+
+**Naming a save:** after SELECT + START or SELECT + A, a pop-up offers a name
+for what was just saved (*TAKE-* and the time to start with) and the folder in
+`recordings/` it goes in:
+
+- **NAME:** A opens a keyboard (d-pad over the keys, A types, B / Y one back,
+  X a `-`, L1 / R1 move the cursor, START or OK done). A-Z, 0-9 and `-`, up to
+  24 characters.
+- **FOLDER:** left / right: *RECORDINGS* (the folder itself), the folders in it,
+  then *+ NEW* (A names it: *SAMPLES1* to start with).
+- **SAVE** (or START from any row) renames the files to `<NAME>_mix.wav`,
+  `<NAME>_t1.wav` … in that folder (`<NAME>-2` when the name is taken).
+  **CANCEL**, B or MENU keeps them as saved.
+
+The loops play on while it's up. FILES lists the folders' files too
+(`SAMPLES1/KICKS_t1.wav`). A save mapped to MIDI doesn't ask.
 
 If A and B feel swapped on your firmware, set `swap_ab=1` in `conduit.cfg`.
 Without an SDL controller mapping, Conduit falls back to raw joystick

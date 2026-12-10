@@ -13,6 +13,7 @@
 #include "applog.h"
 #include "usbaudio.h"   /* lib/brickio: the TrimUI apps' shared USB audio */
 #include "uapanel.h"    /* lib/brickio: the audio pop-up every app shares (hold MENU) */
+#include "namepop.h"    /* lib/brickio: the name pop-up (name a save, and the folder it goes in) */
 #include "route.h"      /* multichannel: brickio's channels to and from the engine's lanes */
 
 #include <ctype.h>
@@ -382,6 +383,9 @@ static int ci_contains(const char *s, const char *needle)
 }
 
 /* recordings/conduit_<time>[_n] -- one stamp for the files saved together */
+/* what the last save from the buttons wrote, for the name pop-up to rename and move: base + "_" + sfx + ".wav" */
+static struct { char base[600]; char sfx[CD_TRACKS + 1][8]; int n; } saved;
+
 static void stamp_base(char *out, size_t sz, const char *probe_suffix)
 {
     char ts[32]; time_t t = time(NULL); struct tm tmv; localtime_r(&t, &tmv);
@@ -403,26 +407,39 @@ static int cmp_newest(const void *a, const void *b)
     return strcmp(y->name, x->name);
 }
 
-/* newest first */
-static void scan_files(void)
+/* the WAVs in recordings/ (sub "") or in one of its folders (as "FOLDER/name.wav") */
+static int scan_dir(FileEnt *ents, int n, const char *sub)
 {
-    static FileEnt ents[MAX_FILES];
-    int n = 0;
-    G.nfiles = 0;
-    DIR *d = opendir(G.rec_dir);
-    if (!d) return;
+    char dp[700];
+    snprintf(dp, sizeof dp, "%s%s%s", G.rec_dir, *sub ? "/" : "", sub);
+    DIR *d = opendir(dp);
+    if (!d) return n;
     struct dirent *de;
     while ((de = readdir(d)) && n < MAX_FILES) {
         size_t l = strlen(de->d_name);
-        if (l < 5 || l > 250 || de->d_name[0] == '.' || strcasecmp(de->d_name + l - 4, ".wav")) continue;
-        char p[800]; struct stat st;
-        snprintf(p, sizeof p, "%s/%s", G.rec_dir, de->d_name);
+        if (l > 200 || de->d_name[0] == '.') continue;
+        char p[1000]; struct stat st;
+        snprintf(p, sizeof p, "%s/%s", dp, de->d_name);
         if (stat(p, &st)) continue;
-        snprintf(ents[n].name, 256, "%s", de->d_name);
+        if (S_ISDIR(st.st_mode)) {
+            if (!*sub && strlen(de->d_name) <= NP_NAME_MAX) { char s2[64]; snprintf(s2, sizeof s2, "%s", de->d_name); n = scan_dir(ents, n, s2); }
+            continue;
+        }
+        if (l < 5 || strcasecmp(de->d_name + l - 4, ".wav")) continue;
+        snprintf(ents[n].name, 256, "%s%s%s", sub, *sub ? "/" : "", de->d_name);
         ents[n].size = (long)st.st_size; ents[n].mtime = st.st_mtime;
         n++;
     }
     closedir(d);
+    return n;
+}
+
+/* newest first, the folders' too */
+static void scan_files(void)
+{
+    static FileEnt ents[MAX_FILES];
+    G.nfiles = 0;
+    int n = scan_dir(ents, 0, "");
     qsort(ents, n, sizeof ents[0], cmp_newest);
     for (int i = 0; i < n; i++) { memcpy(G.files[i], ents[i].name, 256); G.fsize[i] = ents[i].size; }
     G.nfiles = n;
@@ -905,12 +922,14 @@ static void describe_len(char *o, size_t sz, int frames, double cyc)
 
 /* the mix (through the FX) and every track, from bar 1, to WAV files that
  * line up in a DAW */
-static void save_all(void)
+/* 1: saved (saved.* says what) */
+static int save_all(void)
 {
-    if (any_recording()) { toast(1, "Stop recording first"); return; }
+    saved.n = 0;
+    if (any_recording()) { toast(1, "Stop recording first"); return 0; }
     int have = 0;
     for (int k = 0; k < CD_TRACKS; k++) have += eng_track_has(&G.eng, k);
-    if (!have) { toast(1, "Nothing recorded yet"); return; }
+    if (!have) { toast(1, "Nothing recorded yet"); return 0; }
     busy_note("Saving...");
     char base[600], path[700];
     stamp_base(base, sizeof base, "mix");
@@ -949,18 +968,23 @@ static void save_all(void)
     if (m) { if (n) eng_mix_end(m); free(m); }
     end_busy();
     sync();
-    if (!ok) { toast(1, "Save failed: %s", n ? strerror(errno) : "out of memory?"); return; }
+    if (!ok) { toast(1, "Save failed: %s", n ? strerror(errno) : "out of memory?"); return 0; }
     char len[32]; describe_len(len, sizeof len, n, G.eng.tr.cyc);
     toast(0, "Saved the mix + %d track%s (%s): %s_*", files - 1, files == 2 ? "" : "s", len, strrchr(base, '/') + 1);
     scan_files();
+    snprintf(saved.base, sizeof saved.base, "%s", base);
+    snprintf(saved.sfx[saved.n++], 8, "mix");
+    for (int k = 0; k < CD_TRACKS; k++) if (tw[k]) snprintf(saved.sfx[saved.n++], 8, "t%d", k + 1);
+    return 1;
 }
 
 /* the selected track's loop window as it is (no FX) */
-static void save_track(int k)
+static int save_track(int k)
 {
     Track *t = trk(k);
-    if (t->rec_state == ST_REC) { toast(1, "Stop recording first (A)"); return; }
-    if (t->len < 2) { toast(1, "Track %d is empty", k + 1); return; }
+    saved.n = 0;
+    if (t->rec_state == ST_REC) { toast(1, "Stop recording first (A)"); return 0; }
+    if (t->len < 2) { toast(1, "Track %d is empty", k + 1); return 0; }
     char base[600], path[700], sfx[16]; snprintf(sfx, sizeof sfx, "t%d", k + 1);
     stamp_base(base, sizeof base, sfx);
     snprintf(path, sizeof path, "%s_%s.wav", base, sfx);
@@ -969,8 +993,106 @@ static void save_track(int k)
     int bits = G.eng.p[P_SAVE_FMT] > 0.5f ? 32 : 16;
     int r = wav_write(path, t->buf + 2 * (size_t)ls, le - ls, CD_SR, bits);
     end_busy();
-    if (r) toast(1, "Save failed: %s", strerror(errno));
-    else { toast(0, "Saved track %d: %s", k + 1, strrchr(path, '/') + 1); scan_files(); }
+    if (r) { toast(1, "Save failed: %s", strerror(errno)); return 0; }
+    toast(0, "Saved track %d: %s", k + 1, strrchr(path, '/') + 1); scan_files();
+    snprintf(saved.base, sizeof saved.base, "%s", base);
+    snprintf(saved.sfx[saved.n++], 8, "%.7s", sfx);
+    return 1;
+}
+
+/* ---------------------------------------------- the name pop-up (after a save from the buttons) */
+
+#define NP_ROOT "RECORDINGS"   /* the first folder offered: recordings/ itself */
+static char np_folders[NP_FOLDERS_MAX][NP_NAME_MAX + 1];
+static int np_nfolders;
+
+/* name what was just saved, and the folder in recordings/ it goes in (what it is in now: recordings/ itself) */
+static void name_open(void)
+{
+    if (!saved.n) return;
+    np_nfolders = 0;
+    snprintf(np_folders[np_nfolders++], sizeof np_folders[0], NP_ROOT);
+    DIR *d = opendir(G.rec_dir);
+    struct dirent *de;
+    while (d && (de = readdir(d)) && np_nfolders < NP_FOLDERS_MAX) {
+        char p[1000], fit_[NP_NAME_MAX + 1]; struct stat st;
+        if (de->d_name[0] == '.') continue;
+        snprintf(p, sizeof p, "%s/%s", G.rec_dir, de->d_name);
+        if (stat(p, &st) || !S_ISDIR(st.st_mode)) continue;
+        np_fit(fit_, sizeof fit_, de->d_name, NP_NAME_MAX);
+        if (strcmp(fit_, de->d_name)) continue;   /* only the folders the pop-up could have made */
+        snprintf(np_folders[np_nfolders++], sizeof np_folders[0], "%.*s", NP_NAME_MAX, de->d_name);
+    }
+    if (d) closedir(d);
+    /* sorted after recordings/ itself */
+    qsort(np_folders + 1, (size_t)(np_nfolders - 1), sizeof np_folders[0], (int (*)(const void *, const void *))strcmp);
+    const char *fl[NP_FOLDERS_MAX];
+    for (int i = 0; i < np_nfolders; i++) fl[i] = np_folders[i];
+    char fresh[NP_NAME_MAX + 1] = "SAMPLES";
+    for (int k = 1; k < 1000; k++) {
+        char p[800]; struct stat st;
+        snprintf(fresh, sizeof fresh, "SAMPLES%d", k);
+        snprintf(p, sizeof p, "%s/%s", G.rec_dir, fresh);
+        if (stat(p, &st)) break;
+    }
+    /* the name to start from: TAKE-<time> (the stamp's hour, minute and second) */
+    const char *b = strrchr(saved.base, '/'); b = b ? b + 1 : saved.base;
+    const char *u = strchr(b, '_'); u = u ? strchr(u + 1, '_') : NULL;
+    char nm[NP_NAME_MAX + 1]; snprintf(nm, sizeof nm, "TAKE-%.6s", u ? u + 1 : "1");
+    char title[64];
+    if (saved.n == 1) snprintf(title, sizeof title, "NAME THE SAVED TRACK %s", saved.sfx[0] + 1);
+    else snprintf(title, sizeof title, "NAME THE SAVED MIX + %d TRACK%s", saved.n - 1, saved.n == 2 ? "" : "S");
+    NpOpen o = { title, nm, fl, np_nfolders, 0, 1, fresh };
+    np_open(&o);
+}
+
+/* move and rename what was saved: <folder>/<NAME>_<sfx>.wav (NAME-2 ... when that's taken) */
+static void name_saved(void)
+{
+    char nm[NP_NAME_MAX + 1], nf[NP_NAME_MAX + 1], dir[700], to[800], err[128] = "";
+    int fo = 0;
+    np_result(nm, sizeof nm, &fo, nf, sizeof nf);
+    if (!saved.n || !*nm) return;
+    const char *sub = fo == -1 ? nf : fo > 0 && fo < np_nfolders ? np_folders[fo] : "";
+    snprintf(dir, sizeof dir, "%s%s%s", G.rec_dir, *sub ? "/" : "", sub);
+    if (*sub && mkdir(dir, 0755) && errno != EEXIST) { toast(1, "Can't make the folder %s: %s", sub, strerror(errno)); return; }
+    /* a name none of the files takes yet */
+    char name[NP_NAME_MAX + 8];
+    for (int i = 1; i < 100; i++) {
+        if (i == 1) snprintf(name, sizeof name, "%s", nm); else snprintf(name, sizeof name, "%s-%d", nm, i);
+        int taken = 0; struct stat st;
+        for (int j = 0; j < saved.n && !taken; j++) {
+            snprintf(to, sizeof to, "%s/%s_%s.wav", dir, name, saved.sfx[j]);
+            taken = stat(to, &st) == 0;
+        }
+        if (!taken) break;
+    }
+    int moved = 0;
+    for (int j = 0; j < saved.n; j++) {
+        char from[700];
+        snprintf(from, sizeof from, "%s_%s.wav", saved.base, saved.sfx[j]);
+        snprintf(to, sizeof to, "%s/%s_%s.wav", dir, name, saved.sfx[j]);
+        if (rename(from, to) == 0) moved++;
+        else if (!*err) snprintf(err, sizeof err, "%s", strerror(errno));
+    }
+    sync();
+    saved.n = 0;
+    scan_files();
+    if (*err) toast(1, "Moved %d file%s, then: %s", moved, moved == 1 ? "" : "s", err);
+    else toast(0, "Saved as %s%s%s_*", sub, *sub ? "/" : "", name);
+}
+
+/* the buttons while the name pop-up is up (MENU cancels, as B) */
+static void name_button(int a)
+{
+    static const int map[A_N] = { [A_UP] = NP_UP + 1, [A_DOWN] = NP_DOWN + 1, [A_LEFT] = NP_LEFT + 1,
+                                  [A_RIGHT] = NP_RIGHT + 1, [A_A] = NP_A + 1, [A_B] = NP_B + 1, [A_X] = NP_X + 1,
+                                  [A_Y] = NP_Y + 1, [A_L1] = NP_L1 + 1, [A_R1] = NP_R1 + 1, [A_START] = NP_START + 1,
+                                  [A_SEL] = NP_SELECT + 1, [A_MENU] = NP_B + 1 };
+    if (a < 0 || a >= A_N || !map[a]) return;
+    int r = np_button(map[a] - 1);
+    if (r == NP_SAVED) name_saved();
+    else if (r == NP_CANCELLED) { saved.n = 0; toast(0, "Kept as saved (in recordings/)"); }
 }
 
 /* print the mix (with its FX) into track k; the tracks that went into it are muted */
@@ -1389,18 +1511,18 @@ static void press(int a)
 {
     Uint32 now = SDL_GetTicks();
     if (now > G.confirm_until) { G.del_confirm = 0; G.clear_confirm = 0; }
-    if (a == A_L2 || a == A_R2) G.trig_used[a] = 0;
+    if (a == A_L2 || a == A_R2 || a == A_START) G.trig_used[a] = 0;
 
     if (G.held[A_SEL] && a != A_SEL) {
         switch (a) {
-        case A_START: save_all(); break;
+        case A_START: G.trig_used[A_START] = 1; if (save_all()) name_open(); break;
         case A_Y: resample(G.sel); break;
         case A_B: do_undo(G.sel); break;
         case A_X:
             if (!G.clear_confirm) { G.clear_confirm = 1; G.confirm_until = now + 2500; toast(1, "Press SELECT+X again to erase track %d", G.sel + 1); }
             else { do_action(ACT_ERASE, G.sel); G.clear_confirm = 0; }
             break;
-        case A_A: save_track(G.sel); break;
+        case A_A: if (save_track(G.sel)) name_open(); break;
         case A_L2: G.trig_used[A_L2] = 1; do_action(ACT_MUTE, G.sel); break;
         case A_R2: G.trig_used[A_R2] = 1; play_all(); break;
         case A_UP: do_action(ACT_FX, G.sel); break;
@@ -1420,6 +1542,14 @@ static void press(int a)
             }
             break;
         }
+        return;
+    }
+
+    /* START held: the d-pad's up / down pick the track, as the lanes are stacked (front panel only);
+     * a tap plays / stops them all */
+    if (G.held[A_START] && a != A_START && a != A_MENU) {
+        G.trig_used[A_START] = 1;
+        if (a == A_UP || a == A_DOWN) do_action(a == A_UP ? ACT_PREV : ACT_NEXT, G.sel);
         return;
     }
 
@@ -1468,15 +1598,17 @@ static void press(int a)
             toast(0, "Unmapped %s", G.tg[i].name);
         } else do_action(ACT_REVERSE, G.sel);
         break;
-    case A_START: save_all(); break;
     }
 }
 
-/* L2 / R2 tapped on their own pick the track (held, they're fine / coarse for the d-pad) */
+/* L2 / R2 tapped on their own pick the track (held, they're fine / coarse for the d-pad);
+ * START tapped on its own plays / stops every track (held, the d-pad's up / down pick the track) */
 static void release(int a)
 {
     if ((a == A_L2 || a == A_R2) && !G.trig_used[a] && !G.held[A_SEL] && SDL_GetTicks() - G.held_since[a] < 600)
         do_action(a == A_L2 ? ACT_PREV : ACT_NEXT, G.sel);
+    if (a == A_START && !G.trig_used[a] && !G.held[A_SEL] && SDL_GetTicks() - G.held_since[a] < 600)
+        play_all();
 }
 
 static void update_input(int a);
@@ -1498,6 +1630,11 @@ static void set_held(int a, int down)
     if (!down != !G.held[a]) perf_input(a, ACT_KEY[a], down, G.ev_ms ? G.ev_ms : SDL_GetTicks());
     /* MENU alone: held, brickio's audio pop-up; a tap closes the app (or the update prompt), as it is let go.
      * SELECT + MENU still closes it at once */
+    if (down && !G.held[a] && np_is_open()) { /* the name pop-up takes the press, and its release */
+        G.held[a] = 1; G.held_since[a] = SDL_GetTicks(); G.next_rep[a] = G.held_since[a] + 320; G.upd_ate[a] = 1;
+        name_button(a);
+        return;
+    }
     if (a == A_MENU && !G.held[A_SEL] && !G.upd_ate[a]) {
         if (!down == !G.held[a]) return;
         G.held[a] = down;
@@ -1530,6 +1667,11 @@ static void set_held(int a, int down)
 static void repeat_tick(void)
 {
     Uint32 now = SDL_GetTicks();
+    if (np_is_open()) { /* the name pop-up's keyboard: the d-pad repeats */
+        for (int a = A_UP; a <= A_RIGHT; a++)
+            if (G.held[a] && now >= G.next_rep[a]) { name_button(a); G.next_rep[a] = now + 110; }
+        return;
+    }
     if (G.upd_open || uap_is_open()) return;
     /* hold B for a second: stop and erase the selected track (no new recording) */
     if (G.held[A_B] && !G.held[A_SEL] && !G.b_erased && G.page != PG_FILES && G.page != PG_MIDI && now - G.held_since[A_B] >= 1000) {
@@ -1537,7 +1679,7 @@ static void repeat_tick(void)
         do_action(ACT_ERASE, G.sel);
     }
     for (int a = A_UP; a <= A_RIGHT; a++)
-        if (G.held[a] && !G.held[A_SEL] && now >= G.next_rep[a]) {
+        if (G.held[a] && !G.held[A_SEL] && !G.held[A_START] && now >= G.next_rep[a]) {
             press(a);
             G.next_rep[a] = now + (now - G.held_since[a] > 1500 ? 25 : 65);
         }
@@ -3148,10 +3290,11 @@ static void draw(void)
 
     /* footer */
     if (!grid_on) fill(0, 728, SW, 40, C_PANEL, 255);
-    const char *hint = G.page == PG_FILES ? "A load into track   Y delete   B play   L2/R2 track   L1/R1 tab"
+    const char *hint = G.page == PG_FILES ? "A load into track   Y delete   B play   START+UP/DN track   L1/R1 tab"
         : G.page == PG_MIDI ? "A learn (move a knob / hit a pad)   Y unmap   B cancel   L1/R1 tab"
-        : G.held[A_SEL] ? "SEL+ START all  A trk  B undo  X erase  Y resamp  L2 mute  R2 all  UP fx  DN rev  RT xy  L1 scatter  R1 next"
-                        : "A rec  B play (hold: erase)  X dub  Y rev  L2/R2 track  START save  hold SELECT / MENU";
+        : G.held[A_SEL] ? "SEL+ START save  A trk  B undo  X erase  Y resamp  L2 mute  R2 all  UP fx  DN rev  RT xy  L1 scatter  R1 next"
+                        : G.held[A_START] ? "START+ UP/DOWN track   (tap START: play / stop all)"
+                        : "A rec  B play (hold: erase)  X dub  Y rev  START+UP/DN track  START all  hold SELECT / MENU";
     if (grid && !G.held[A_SEL]) {
         /* the selected control in full, and how to work the page */
         int id = PAGE_ROWS[G.page][G.sel_row[G.page]];
@@ -3169,6 +3312,12 @@ static void draw(void)
                                     C_PANEL2, C_PLAY, C_REC, NULL };
         fill(0, 0, SW, SH, 0x000000, 150);
         uap_draw(&pd, 112, 40, SW - 224, SH - 80);
+    }
+    if (np_is_open()) {
+        static const UapDraw nd = { pop_fill, pop_text, FONT_CW, FONT_CH + 6, 0, C_PANEL, C_PANEL2, C_ACCENT, C_TEXT, C_DIM,
+                                    C_PANEL2, C_PLAY, C_REC, NULL };
+        fill(0, 0, SW, SH, 0x000000, 150);
+        np_draw(&nd, 40, 40, SW - 80, SH - 80);
     }
     draw_update();
 
@@ -3402,6 +3551,43 @@ static int selftest(const char *shot_dir)
     WAITMS(300);
     CHECK(trk(2)->playing && eng_track_synced(e, 2) && trk(2)->cycles == 1 && e->p[P_MSC_MODE] == SC_OFF && t1->p[P_MUTE] > 0.5f,
           "SELECT + Y: the mosaic resampled into track 3 as heard, a bar in sync, the others muted");
+    /* SELECT + A saves the track, then the name pop-up: typed, into a new folder; then once more, cancelled */
+    {
+        G.sel = 0; G.page = PG_TRACK;
+        set_held(A_SEL, 1); set_held(A_A, 1); set_held(A_A, 0); set_held(A_SEL, 0);
+        CHECK(np_is_open() && saved.n == 1, "SELECT + A: the track saved, the name pop-up up");
+        char was[700]; snprintf(was, sizeof was, "%s_%s.wav", saved.base, saved.sfx[0]);
+        WAITMS(150); SHOT("shot_name");
+        set_held(A_A, 1); set_held(A_A, 0);                       /* NAME: the keyboard */
+        for (int i = 0; i < NP_NAME_MAX; i++) { set_held(A_Y, 1); set_held(A_Y, 0); }   /* emptied */
+        set_held(A_A, 1); set_held(A_A, 0); set_held(A_RIGHT, 1); set_held(A_RIGHT, 0); set_held(A_A, 1); set_held(A_A, 0);
+        set_held(A_START, 1); set_held(A_START, 0);               /* "AB", done typing */
+        CHECK(np_is_open(), "the keyboard's START ends the typing, the pop-up stays");
+        set_held(A_DOWN, 1); set_held(A_DOWN, 0); set_held(A_LEFT, 1); set_held(A_LEFT, 0);   /* FOLDER: + NEW */
+        set_held(A_START, 1); set_held(A_START, 0);
+        struct stat st; int in_new = 0;
+        for (int i = 0; i < G.nfiles; i++) if (!strncmp(G.files[i], "SAMPLES", 7) && strstr(G.files[i], "/AB_t1.wav")) in_new = 1;
+        CHECK(!np_is_open() && in_new && stat(was, &st) != 0, "saved as SAMPLES<n>/AB_t1.wav, moved from recordings/");
+        set_held(A_SEL, 1); set_held(A_A, 1); set_held(A_A, 0); set_held(A_SEL, 0);
+        snprintf(was, sizeof was, "%s_%s.wav", saved.base, saved.sfx[0]);
+        set_held(A_B, 1); set_held(A_B, 0);
+        CHECK(!np_is_open() && stat(was, &st) == 0 && trk(0)->len > 0, "B cancels: the file stays as saved, nothing else changes");
+    }
+    /* the front panel: START + up / down pick the track, a tap of START stops / plays every track */
+    {
+        Track *t3 = trk(2);
+        G.sel = 1;
+        int row0 = G.sel_row[G.page];
+        set_held(A_START, 1); set_held(A_UP, 1); set_held(A_UP, 0);
+        CHECK(G.sel == 0 && G.sel_row[G.page] == row0, "START + UP selects the track above (the setting stays)");
+        set_held(A_DOWN, 1); set_held(A_DOWN, 0); set_held(A_DOWN, 1); set_held(A_DOWN, 0); set_held(A_START, 0); WAITMS(150);
+        CHECK(G.sel == 2 && G.sel_row[G.page] == row0 && t1->playing && t2->playing && t3->playing,
+              "START + DOWN twice selects track 3; letting START go stops nothing");
+        set_held(A_START, 1); set_held(A_START, 0); WAITMS(150);
+        CHECK(!t1->playing && !t2->playing && !t3->playing, "a tap of START stops every track");
+        set_held(A_START, 1); set_held(A_START, 0); WAITMS(150);
+        CHECK(t1->playing && t2->playing && t3->playing, "another tap plays them all again");
+    }
     /* the update prompt, as if v9.9.9 were out: it takes the buttons (the tracks stay as they are), B closes it */
     {
         UpdateStatus *u = update_status();

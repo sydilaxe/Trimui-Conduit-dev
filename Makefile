@@ -23,7 +23,7 @@ SRC      := src/main.c src/dsp.c src/route.c src/wav.c src/midi.c src/link.c src
             src/net.c src/update.c src/applog.c
 # lib/brickio: the TrimUI apps' shared USB audio (copied from sydilaxe/Brickio-dev, see lib/brickio/BRICKIO_VERSION).
 # Only its audio is used here: Conduit keeps its own MIDI (src/midi.c) and clock link (src/link.c)
-BRICKIO  := lib/brickio/usbaudio.c lib/brickio/aring.c lib/brickio/duplex.c lib/brickio/tune.c lib/brickio/kdrv.c lib/brickio/uapanel.c
+BRICKIO  := lib/brickio/usbaudio.c lib/brickio/aring.c lib/brickio/duplex.c lib/brickio/tune.c lib/brickio/kdrv.c lib/brickio/uapanel.c lib/brickio/namepop.c
 HDR      := $(wildcard src/*.h lib/brickio/*.h)
 VERSION  ?= $(shell sed -n 's/^\#define CONDUIT_VERSION "\([^"]*\)".*/\1/p' src/main.c)
 
