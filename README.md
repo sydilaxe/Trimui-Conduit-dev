@@ -36,7 +36,7 @@ built for **MustardOS (muOS)**, without Python or extra libraries.
 - **Scatter and SEQ:** cut a track's loop into slices on the beat (from a
   bar to a 64th, with triplets and dotted values) and play them in a pattern: a Euclidean rhythm (or
   chance) picks steps to shuffle, stutter, reverse, chop or turn into
-  grains, per track or over the whole mix. The SEQ tab shows the steps like a
+  grains, per track or over the whole mix. The SEQ screen shows the steps like a
   step sequencer. It
   follows the bar, so it stays with MIDI clock and linked Bricks.
 - **Live input through the effects:** send what you're playing to the Bloom
@@ -81,20 +81,30 @@ built for **MustardOS (muOS)**, without Python or extra libraries.
 
 ## Controls
 
-Everything acts on the **selected track** (highlighted; hold START and press ↑ / ↓ to change it, or tap L2 / R2).
+The main screen is the four track lanes and nothing else. There are two screens: the **loop
+screen** (the four waveforms) and the **SEQ screen** (each track's scatter steps, with the mix's
+under them); **L1 / R1** switch between them. Every setting is in a **pop-up** over the lanes:
+**tap SELECT** to bring it up (on the SEQ screen, the scatter settings; otherwise the pop-up you
+used last), **L1 / R1** to go to the next one (TRACK · SEQ · EFFECTS · SYNC · IO · MIDI ·
+SAVE/FILES), and **B** or another SELECT tap to put it away. The sound carries on underneath.
+SAVE/FILES saves the mix and every track, or the selected track, and loads or deletes recordings.
+(`CONDUIT_GRID=0` still gives the old layout of lists and tabs.)
+
+Everything acts on the **selected track** (highlighted; ↑ / ↓ on either screen, or hold START and press ↑ / ↓ while a pop-up is up).
 
 | Button | Action |
 |---|---|
-| A | Record / stop (synced: starts on the next bar, stops on a bar). FILES: load into the track. MIDI: learn |
-| B | Play / stop the track. **Hold for 1 s:** stop and erase it (nothing new is recorded) |
+| A | Record / stop (synced: starts on the next bar, stops on a bar). SAVE/FILES: save, or load into the track. MIDI: learn |
+| B | Play / stop the track. **Hold for 1 s:** stop and erase it (nothing new is recorded). In a pop-up: close it (MIDI: cancel learning first) |
 | X | Overdub on / off: play over the loop while it keeps going; what you play is added to it |
 | Y | Reverse. FILES: delete (press twice). MIDI: unmap |
 | START (tap) | Play / stop all tracks (synced tracks come back in time with the bar) |
-| START + ↑ / ↓ | Track above / below (hold START, tap the d-pad; on its own the d-pad still moves through the settings) |
-| L2 / R2 (tap) | Previous / next track |
-| D-pad ↑↓ | Select setting: down a column, then on to the top of the next |
-| D-pad ←→ | Change value (hold **L2** for fine, **R2** for coarse) |
-| L1 / R1 | Switch tab: TRACK · SEQ · EFFECTS · SYNC · IO · MIDI · FILES |
+| START + ↑ / ↓ | Track above / below (hold START, tap the d-pad; in a pop-up the d-pad on its own moves through the settings) |
+| L2 / R2 | Held, in a pop-up: fine / coarse for ←→ (`CONDUIT_GRID=0`: a tap picks the previous / next track) |
+| SELECT (tap) | Settings pop-up up / down |
+| D-pad ↑↓ | Main screen: track above / below. In a pop-up: select setting, down a column, then on to the top of the next |
+| D-pad ←→ | In a pop-up: change value (hold **L2** for fine, **R2** for coarse) |
+| L1 / R1 | Main screen: loop screen ↔ SEQ screen. In a pop-up: the previous / next pop-up |
 | SELECT + A | Save the selected track's window (raw), then name it (below) |
 | SELECT + Y | Resample: print the mix (with FX) into the selected track; the tracks in it are muted |
 | SELECT + B | Undo on the selected track: the last overdub, then the one before (up to 16), or an erase |
@@ -227,9 +237,9 @@ click; on a synced track the window keeps its place in the bar.
 
 ### Effects
 
-Every tab fits on one screen, laid out like a row of raw-aluminium pedals: the
-four track lanes on a plate at the top, then the tabs and the tab's settings on
-a second plate below, in titled columns with stamped names (two short settings
+The screen is laid out like a row of raw-aluminium pedals: the four track
+lanes fill a plate of their own, and each settings pop-up is a plate that comes
+up over them, its pages' tabs along the top and its settings in titled columns with stamped names (two short settings
 often share a row). A setting is a black knob in one of three sizes, as on the pedals (big for a column's main
 setting, small for trims like *Fine* and *Rotate*; its value on tape beside or over it, and on tabs
 with few rows its name stamped under it), a
@@ -244,8 +254,7 @@ into the next, ←→ change the selected one. A setting that does nothing as
 things are set (Amount when the steps are Euclidean, the delay's Time when
 it's synced) is greyed out. Names and values are short in the cells (*Fdbk*,
 *1/8T*, *L60*); the footer shows the selected setting in full. The IN / OUT
-meters are the LED ladders at the top right. The lanes are the same size on
-every tab, so moving between tabs never moves the waveforms. MIDI and FILES are
+meters are the LED ladders at the top right. MIDI and SAVE/FILES are
 lists that scroll. (`CONDUIT_GRID=0` brings back the old one-row-per-setting
 lists.)
 
@@ -264,9 +273,9 @@ The **EFFECTS** tab holds everything after the tracks, in five columns:
 
 Scatter cuts a track's loop window into slices and plays them in a pattern,
 like a DJ's scatter effect, or granular playback with long grains. Its
-settings are on the **SEQ** tab, for the selected track (START + ↑ / ↓ or L2/R2 picks
-another). On that tab each track's lane shows the steps of the bar it's
-playing, as on a step sequencer:
+settings are in the **SEQ** pop-up (tap SELECT on the SEQ screen), for the selected track (↑ / ↓ on
+the screen, START + ↑ / ↓ in the pop-up picks another). On the **SEQ screen** (L1 / R1 from the loop
+screen) each track's lane shows the steps of the bar it's playing, as on a step sequencer:
 
 - Each step shows the audio it plays: the track's own under the steps the
   pattern leaves (lined up with the loop), or the slice it puts there,
@@ -345,9 +354,8 @@ variation*.
 Scatter can also work on the **whole mix**, like a DJ mixer's: all four
 tracks with their FX and reverb, but not the live input. Its settings are the
 **MIX PATTERN** and **MIX SHAPE** columns on the SEQ tab. They are the same as a
-track's, and it can run on top of the tracks' own scatter. While the SEQ tab
-is open, a **MIX** strip under the tabs
-shows its steps in the bar. With one of the master settings selected, SELECT + L1
+track's, and it can run on top of the tracks' own scatter. On the SEQ screen
+a **MIX** strip under the four lanes shows its steps in the bar. With one of the master settings selected, SELECT + L1
 switches it on and off and SELECT + R1 steps to the next variation. MIDI has
 *Master scatter on/off* and *Master scatter: next variation*.
 
@@ -615,7 +623,7 @@ Each line in `log.txt` starts with the seconds since Conduit started and a tag:
 | `USB`, `SOUND`, `PAD` | as it happens | A USB device, sound card or input device plugged in (`+`) or out (`-`), and what was there at start. |
 | `TRACK` | as it happens | A track armed, recording, recorded (its length and loudness), playing, stopped, overdubbing. |
 | `SET` | as it happens | A setting changed, from what to what, once it has stayed put for a second (from the buttons, the sticks or MIDI). |
-| `PAGE` | as it happens | The tab and track on screen. |
+| `PAGE` | as it happens | The screen (loop or SEQ), the pop-up that's up, and the track. |
 | `NOTE`, `ERROR` | as it happens | What the app showed you at the top of the screen. |
 | `MSG` | as it happens | What the MIDI reader, the USB link and the updater report. |
 | `HINT` | when something is wrong | What to try: a bigger buffer, a powered hub, the interface's sample rate, a silent take, low battery, a full card, a stuck button. |

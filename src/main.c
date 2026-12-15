@@ -46,8 +46,15 @@
 #define LANE_Y (grid_on ? 58 : 56)
 #define LANE_W 908
 #define LANE_H (G.lane_h)
-#define LANE_H_GRID 88   /* every one-screen page's lanes: the same on all of them */
-#define MSEQ_H_GRID 26   /* SEQ's mix-scatter strip under them */
+#define LANE_H_GRID 158  /* the loop screen's lanes: the four of them fill it */
+#define LANE_H_SEQ 140   /* the SEQ screen's, with the mix-scatter strip under them */
+#define MSEQ_H_GRID 66   /* that strip */
+/* a settings pop-up, over the lanes (the one-screen layout) */
+#define POP_X 20
+#define POP_Y 228
+#define POP_W (SW - 40)
+#define POP_H (722 - POP_Y)
+#define FILE_ACT 2       /* the SAVE / FILES pop-up's first rows: save the mix + tracks, save the track */
 #define LANE_STEP (G.lane_h + 4)
 
 /* ------------------------------------------------------------ params */
@@ -316,6 +323,9 @@ typedef struct {
     int trig_used[A_N];                     /* L2/R2 used as a fine / coarse modifier while held */
 
     int page, sel_row[PG_N], scroll[PG_N];
+    /* the one-screen layout: two screens, the four lanes looping (0) or their scatter steps (1, SEQ),
+     * and every setting in a pop-up over them (pop: one is up, showing page) */
+    int screen, pop, pop_last;
     int lane_h;                             /* the track lanes' height: LANE_H_GRID, or 66 with the old lists */
     int rows_vis;                           /* list rows on screen */
     char files[MAX_FILES][256]; long fsize[MAX_FILES]; int nfiles;
@@ -409,8 +419,18 @@ static void scan_files(void)
     int n = sfs_list_wavs(G.rec_dir, ents, MAX_FILES, SFS_NEWEST);
     for (int i = 0; i < n; i++) { snprintf(G.files[i], sizeof G.files[i], "%.*s", SFS_REL - 1, ents[i].rel); G.fsize[i] = (long)ents[i].size; }
     G.nfiles = n;
-    if (G.sel_row[PG_FILES] >= G.nfiles) G.sel_row[PG_FILES] = G.nfiles ? G.nfiles - 1 : 0;
+    if (G.sel_row[PG_FILES] >= G.nfiles + FILE_ACT) G.sel_row[PG_FILES] = G.nfiles + FILE_ACT - 1;
 }
+
+/* the one-screen layout's pop-ups: up, a page's controls take the buttons; down, the lanes do */
+static int page_shown(void) { return !grid_on || G.pop; }
+static void pop_show(int pg)
+{
+    G.page = pg; G.pop = 1; G.learn = -1; G.del_confirm = 0;
+    if (pg != PG_SEQ) G.pop_last = pg;
+    if (pg == PG_FILES) scan_files();
+}
+static void pop_close(void) { G.pop = 0; G.learn = -1; G.del_confirm = 0; }
 
 /* --------------------------------------------------------- MIDI map */
 
@@ -1416,7 +1436,7 @@ static void adjust(int id, int dir)
     *p = v < d->min ? d->min : v;
 }
 
-static int row_count(int pg) { return pg == PG_FILES ? G.nfiles : pg == PG_MIDI ? G.ntg : page_count(pg); }
+static int row_count(int pg) { return pg == PG_FILES ? G.nfiles + FILE_ACT : pg == PG_MIDI ? G.ntg : page_count(pg); }
 
 static void move_sel(int dir)
 {
@@ -1441,9 +1461,10 @@ static void press(int a)
 {
     Uint32 now = SDL_GetTicks();
     if (now > G.confirm_until) { G.del_confirm = 0; G.clear_confirm = 0; }
-    if (a == A_L2 || a == A_R2 || a == A_START) G.trig_used[a] = 0;
+    if (a == A_L2 || a == A_R2 || a == A_START || a == A_SEL) G.trig_used[a] = 0;
 
     if (G.held[A_SEL] && a != A_SEL) {
+        G.trig_used[A_SEL] = 1;   /* a combination: letting SELECT go isn't a tap */
         switch (a) {
         case A_START: G.trig_used[A_START] = 1; if (save_all()) name_open(); break;
         case A_Y: resample(G.sel); break;
@@ -1466,7 +1487,7 @@ static void press(int a)
             if (G.held[A_L1] && G.held[A_R1]) { G.running = 0; G.quit_why = "closed with SELECT + L1 + R1"; }
             else {
                 /* on the SEQ tab's master rows, the master scatter */
-                int r = G.page == PG_SEQ ? PAGE_ROWS[PG_SEQ][G.sel_row[PG_SEQ]] : 0;
+                int r = G.page == PG_SEQ && page_shown() ? PAGE_ROWS[PG_SEQ][G.sel_row[PG_SEQ]] : 0;
                 int master = r == ROW_H_MSC || (r >= P_MSC_MODE && r <= P_MSC_FREEZE);
                 do_action(a == A_L1 ? (master ? ACT_MSC : ACT_SCATTER) : (master ? ACT_MSC_NEXT : ACT_SC_NEXT), G.sel);
             }
@@ -1483,11 +1504,30 @@ static void press(int a)
         return;
     }
 
+    if (!page_shown()) {
+        /* the lanes on their own: the d-pad picks the track, L1 / R1 switch the screen (loop / SEQ),
+         * the face buttons work the selected track (a SELECT tap brings up the settings) */
+        switch (a) {
+        case A_MENU: G.running = 0; G.quit_why = "closed with MENU"; break;
+        case A_UP: case A_DOWN: do_action(a == A_UP ? ACT_PREV : ACT_NEXT, G.sel); break;
+        case A_L1: case A_R1: G.screen = !G.screen; break;
+        case A_A: do_action(ACT_REC, G.sel); break;
+        case A_B: G.b_erased = 0; do_action(ACT_PLAY, G.sel); break;
+        case A_X: do_action(ACT_DUB, G.sel); break;
+        case A_Y: do_action(ACT_REVERSE, G.sel); break;
+        }
+        return;
+    }
+
     int row = G.page >= PG_MIDI ? 0 : PAGE_ROWS[G.page][G.sel_row[G.page]];
     switch (a) {
     case A_MENU: G.running = 0; G.quit_why = "closed with MENU"; break;
-    case A_L1: G.page = (G.page + PG_N - 1) % PG_N; G.learn = -1; if (G.page == PG_FILES) scan_files(); break;
-    case A_R1: G.page = (G.page + 1) % PG_N; G.learn = -1; if (G.page == PG_FILES) scan_files(); break;
+    case A_L1: case A_R1: {
+        int pg = (G.page + (a == A_R1 ? 1 : PG_N - 1)) % PG_N;
+        if (grid_on) pop_show(pg);
+        else { G.page = pg; G.learn = -1; if (G.page == PG_FILES) scan_files(); }
+        break;
+    }
     case A_UP: move_sel(-1); break;
     case A_DOWN: move_sel(1); break;
     case A_LEFT: case A_RIGHT: {
@@ -1501,7 +1541,12 @@ static void press(int a)
         break;
     }
     case A_A:
-        if (G.page == PG_FILES) load_file(G.sel_row[PG_FILES]);
+        if (G.page == PG_FILES) {
+            int i = G.sel_row[PG_FILES];
+            if (i == 0) { if (save_all()) name_open(); }
+            else if (i == 1) { if (save_track(G.sel)) name_open(); }
+            else load_file(i - FILE_ACT);
+        }
         else if (G.page == PG_MIDI) {
             G.learn = G.sel_row[PG_MIDI];
             toast(0, "Move a knob or hit a pad for: %s", G.tg[G.learn].name);
@@ -1510,15 +1555,17 @@ static void press(int a)
         break;
     case A_B:
         if (G.page == PG_MIDI && G.learn >= 0) { G.learn = -1; toast(0, "Learning cancelled"); break; }
+        if (grid_on) { pop_close(); break; }   /* B closes the pop-up */
         G.b_erased = 0; do_action(ACT_PLAY, G.sel);
         break;
     case A_X: do_action(ACT_DUB, G.sel); break;
     case A_Y:
         if (G.page == PG_FILES) {
-            if (!G.nfiles) break;
-            if (!G.del_confirm) { G.del_confirm = 1; G.confirm_until = now + 2500; toast(1, "Press Y again to delete %s", G.files[G.sel_row[PG_FILES]]); }
+            int fi = G.sel_row[PG_FILES] - FILE_ACT;
+            if (fi < 0 || fi >= G.nfiles) break;
+            if (!G.del_confirm) { G.del_confirm = 1; G.confirm_until = now + 2500; toast(1, "Press Y again to delete %s", G.files[fi]); }
             else {
-                char p[800]; snprintf(p, sizeof p, "%s/%s", G.rec_dir, G.files[G.sel_row[PG_FILES]]);
+                char p[800]; snprintf(p, sizeof p, "%s/%s", G.rec_dir, G.files[fi]);
                 if (remove(p) == 0) { sync(); toast(0, "Deleted"); } else toast(1, "Delete failed");
                 G.del_confirm = 0; scan_files();
             }
@@ -1531,14 +1578,21 @@ static void press(int a)
     }
 }
 
-/* L2 / R2 tapped on their own pick the track (held, they're fine / coarse for the d-pad);
+/* the old lists: L2 / R2 tapped on their own pick the track (the one-screen layout picks it with the
+ * d-pad's up / down; held, they're fine / coarse for the d-pad);
  * START tapped on its own plays / stops every track (held, the d-pad's up / down pick the track) */
 static void release(int a)
 {
-    if ((a == A_L2 || a == A_R2) && !G.trig_used[a] && !G.held[A_SEL] && SDL_GetTicks() - G.held_since[a] < 600)
+    if (!grid_on && (a == A_L2 || a == A_R2) && !G.trig_used[a] && !G.held[A_SEL] && SDL_GetTicks() - G.held_since[a] < 600)
         do_action(a == A_L2 ? ACT_PREV : ACT_NEXT, G.sel);
     if (a == A_START && !G.trig_used[a] && !G.held[A_SEL] && SDL_GetTicks() - G.held_since[a] < 600)
         play_all();
+    /* SELECT tapped on its own: the settings pop-up up (the SEQ screen's scatter settings on that screen,
+     * otherwise the one last used), or down again */
+    if (a == A_SEL && grid_on && !G.trig_used[a] && SDL_GetTicks() - G.held_since[a] < 600) {
+        if (G.pop) pop_close();
+        else pop_show(G.screen ? PG_SEQ : G.pop_last);
+    }
 }
 
 static void update_input(int a);
@@ -1604,12 +1658,13 @@ static void repeat_tick(void)
     }
     if (G.upd_open || uap_is_open()) return;
     /* hold B for a second: stop and erase the selected track (no new recording) */
-    if (G.held[A_B] && !G.held[A_SEL] && !G.b_erased && G.page != PG_FILES && G.page != PG_MIDI && now - G.held_since[A_B] >= 1000) {
+    if (G.held[A_B] && !G.held[A_SEL] && !G.b_erased && (grid_on ? !G.pop : G.page != PG_FILES && G.page != PG_MIDI)
+        && now - G.held_since[A_B] >= 1000) {
         G.b_erased = 1;
         do_action(ACT_ERASE, G.sel);
     }
     for (int a = A_UP; a <= A_RIGHT; a++)
-        if (G.held[a] && !G.held[A_SEL] && !G.held[A_START] && now >= G.next_rep[a]) {
+        if (G.held[a] && !G.held[A_SEL] && !G.held[A_START] && page_shown() && now >= G.next_rep[a]) {
             press(a);
             G.next_rep[a] = now + (now - G.held_since[a] > 1500 ? 25 : 65);
         }
@@ -1808,7 +1863,7 @@ static void log_watch(void)
             memcpy(LG.tshown[k], trk(k)->p, sizeof LG.tshown[k]); memcpy(LG.tseen[k], trk(k)->p, sizeof LG.tseen[k]);
             LG.trk_state[k] = log_trk_state(k);
         }
-        LG.page = -1; LG.window_at = now; LG.ready = 1;
+        LG.page = -100; LG.window_at = now; LG.ready = 1;
     }
     /* settings: logged once they've stayed put for a second (a knob turned is one line) */
     for (int id = P_TRACK_N; id < P_COUNT; id++) {
@@ -1844,9 +1899,12 @@ static void log_watch(void)
             perf_log("TRACK", "track %d %s", k + 1, names[st]);
         LG.trk_state[k] = st;
     }
-    if (G.page != LG.page || G.sel != LG.sel) {
-        perf_log("PAGE", "%s, track %d", PAGE_NAME[G.page], G.sel + 1);
-        LG.page = G.page; LG.sel = G.sel;
+    int pg = grid_on ? (G.pop ? G.page : -1) * 2 + G.screen : G.page;   /* the one-screen layout: the screen and the pop-up */
+    if (pg != LG.page || G.sel != LG.sel) {
+        if (!grid_on) perf_log("PAGE", "%s, track %d", PAGE_NAME[G.page], G.sel + 1);
+        else perf_log("PAGE", "%s screen%s%s, track %d", G.screen ? "SEQ" : "loop", G.pop ? ", pop-up " : "",
+                      G.pop ? PAGE_NAME[G.page] : "", G.sel + 1);
+        LG.page = pg; LG.sel = G.sel;
     }
 }
 
@@ -1912,9 +1970,7 @@ static void log_engine(void)
 #define PLATE_H_Y 4          /* the header's plate */
 #define PLATE_H_B 46
 #define PLATE_A_Y 50         /* the tracks' plate */
-#define PLATE_A_B 430
-#define PLATE_B_Y 436        /* the controls' plate */
-#define PLATE_B_B 724
+#define PLATE_A_B 720
 
 static void col(Uint32 c, Uint8 a) { SDL_SetRenderDrawColor(G.ren, c >> 16, (c >> 8) & 255, c & 255, a); }
 static void fill(int x, int y, int w, int h, Uint32 c, Uint8 a) { SDL_Rect r = { x, y, w, h }; col(c, a); SDL_RenderFillRect(G.ren, &r); }
@@ -2062,7 +2118,12 @@ static void lamp_ring(int cx, int cy, float rr, int n, float frac, Uint32 c, int
 }
 
 /* the board and the two plates, made once: grainy board, speckled metal, rounded corners */
-static SDL_Texture *tex_bg;
+static SDL_Texture *tex_bg, *tex_pop;
+static void make_tex(SDL_Texture **t, const Uint32 *px, int w, int h)
+{
+    *t = SDL_CreateTexture(G.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+    if (*t) { SDL_UpdateTexture(*t, NULL, px, w * 4); SDL_SetTextureBlendMode(*t, SDL_BLENDMODE_BLEND); }
+}
 static void make_bg(void)
 {
     Uint32 *px = malloc((size_t)SW * SH * 4);
@@ -2073,9 +2134,17 @@ static void make_bg(void)
             int v = 0x15 + (int)(h & 3);
             px[y * SW + x] = 0xff000000u | (Uint32)(v << 16 | (v + 1) << 8 | (v + 6));
         }
-    static const int pl[3][2] = { { PLATE_H_Y, PLATE_H_B }, { PLATE_A_Y, PLATE_A_B }, { PLATE_B_Y, PLATE_B_B } };
+    static const int pl[2][2] = { { PLATE_H_Y, PLATE_H_B }, { PLATE_A_Y, PLATE_A_B } };
     for (int k = 0; grid_on && k < 3; k++) {
-        int x0 = 8, w = SW - 16, y0 = pl[k][0], hh = pl[k][1] - pl[k][0], rr = 10;
+        /* the header's plate, the lanes', and (drawn into its own picture) the pop-up's */
+        if (k == 2) {
+            make_tex(&tex_bg, px, SW, SH);
+            free(px); px = malloc((size_t)POP_W * POP_H * 4);
+            if (!px) return;
+        }
+        int pop = k == 2, stride = pop ? POP_W : SW, rows = pop ? POP_H : SH;
+        int x0 = pop ? 0 : 8, w = pop ? POP_W : SW - 16, y0 = pop ? 0 : pl[k][0], hh = pop ? POP_H : pl[k][1] - pl[k][0], rr = 10;
+        if (pop) for (int i = 0; i < POP_W * POP_H; i++) px[i] = 0;
         for (int y = y0; y < y0 + hh; y++)
             for (int x = x0; x < x0 + w; x++) {
                 int dx = x < x0 + rr ? x0 + rr - x : x >= x0 + w - rr ? x - (x0 + w - rr - 1) : 0;
@@ -2089,13 +2158,13 @@ static void make_bg(void)
                 v += (int)(8.f * (1.f - (float)(y - y0) / hh));
                 v += x - x0 < 2 || y - y0 < 2 ? 22 : (x0 + w - x <= 3 || y0 + hh - y <= 3) ? -45 : 0;
                 v = v < 0 ? 0 : v > 255 ? 255 : v;
-                px[y * SW + x] = 0xff000000u | (Uint32)(v << 16 | v << 8 | (v + 2 > 255 ? 255 : v + 2));
+                px[y * stride + x] = 0xff000000u | (Uint32)(v << 16 | v << 8 | (v + 2 > 255 ? 255 : v + 2));
             }
         for (int y = y0 + hh; y < y0 + hh + 3 && y < SH; y++)
-            for (int x = x0 + 4; x < x0 + w + 2 && x < SW; x++) px[y * SW + x] = 0xff0a0b0e;
+            for (int x = x0 + 4; x < x0 + w + 2 && x < stride; x++) if (y < rows) px[y * stride + x] = 0xff0a0b0e;
     }
-    tex_bg = SDL_CreateTexture(G.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, SW, SH);
-    if (tex_bg) SDL_UpdateTexture(tex_bg, NULL, px, SW * 4);
+    if (grid_on) make_tex(&tex_pop, px, POP_W, POP_H);
+    else make_tex(&tex_bg, px, SW, SH);
     free(px);
 }
 
@@ -2384,7 +2453,8 @@ static void draw_seq_lane(int k, int y)
     int iw = (int)(strlen(info) * FONT_CW * 0.65f);
     fill(LANE_X + LANE_W - 10 - iw, y, iw + 10, (int)(FONT_CH * 0.65f) + 2, on ? C_PANEL2 : C_PANEL, 255);
     text_right(LANE_X + LANE_W - 5, y + 1, mode == SC_OFF ? C_DIM : C_TEXT, 0.65f, info);
-    if (mode == SC_OFF && on) text(LANE_X + 8, y + 1, C_DIM, 0.65f, "Scatter off: SELECT+L1 or Scatter below");
+    if (mode == SC_OFF && on) text(LANE_X + 8, y + 1, C_DIM, 0.65f, grid_on ? "Scatter off: SELECT+L1, or tap SELECT for its settings"
+                                                                 : "Scatter off: SELECT+L1 or Scatter below");
 }
 
 /* the SEQ tab: the master scatter's steps in the bar, where the meters are */
@@ -2395,7 +2465,7 @@ static void draw_master_seq(int y, int h)
     int beats = (int)e->p[P_BEATS]; if (beats < 1) beats = 1;
     int mode = (int)tp[P_SC_MODE], nb = sc_bar_steps(tp, beats), slim = h < 32;
     int live = e->msc.pos_ago >= 0 && e->tr.running;
-    fill(16, y, 76, h, C_PANEL, 255);
+    if (grid_on) well(16, y, 76, h, C_PANEL); else fill(16, y, 76, h, C_PANEL, 255);
     int frz = e->p[P_MSC_FREEZE] >= 0.5f;
     Uint32 stc = mode ? (live ? (frz ? C_DUB : C_PLAY) : C_DIM) : C_DIM;
     const char *sts = mode ? (live ? (frz ? "FROZEN" : "SCATTER") : "WAITS") : "off";
@@ -2407,7 +2477,7 @@ static void draw_master_seq(int y, int h)
         text(24, y + 2, mode ? C_ACCENT : C_TEXT, 0.75f, "MIX");
         text(24, y + 20, stc, 0.6f, sts);
     }
-    fill(LANE_X, y, LANE_W, h, C_PANEL, 255);
+    if (grid_on) well(LANE_X, y, LANE_W, h, C_PANEL); else fill(LANE_X, y, LANE_W, h, C_PANEL, 255);
     int cnt = nb > 64 ? 64 : nb, cw = LANE_W / cnt;
     long g = live ? e->msc.g : -1, g0 = g >= 0 ? g / nb * nb : 0;
     double step_beats = beats / sc_bar_stepsf(tp, beats);
@@ -2459,9 +2529,11 @@ static void draw_lane(int k)
         if (t->rec_state == ST_REC) frac = 1;
         else if (t->len > 1) { eng_loop_range(&G.eng, k, &ls, &le); if (le > ls && t->playing) frac = (float)(t->pos_i - ls) / (le - ls); }
         frac = frac < 0 ? 0 : frac > 1 ? 1 : frac;
-        lamp_ring(70, y + 28, 15, 16, frac, sc, lit && (t->playing || t->rec_state == ST_REC));
-        lamp(70, y + 28, 6, sc, lit);
-        if (t->p[P_MUTE] > 0.5f) stamp_ink(66, y + LANE_H - 22, C_REC, 0.7f, 0, "M");
+        /* the lanes fill the screen: the ring under the number, bigger */
+        int rcx = 54, rcy = y + LANE_H / 2 + 6, rr = 24, lr = 9;
+        lamp_ring(rcx, rcy, rr, 20, frac, sc, lit && (t->playing || t->rec_state == ST_REC));
+        lamp(rcx, rcy, lr, sc, lit);
+        if (t->p[P_MUTE] > 0.5f) stamp_ink(72, y + 4, C_REC, 0.7f, 0, "M");
     } else {
     fill(16, y, 76, LANE_H, on ? C_PANEL2 : C_PANEL, 255);
     if (on) fill(16, y, 5, LANE_H, C_ACCENT, 255);
@@ -2481,7 +2553,7 @@ static void draw_lane(int k)
         fill(84, y + 4, 4, bh, C_BG, 255);
         fill(84, y + 4 + bh - gh, 4, gh, C_ACCENT, 255);
     }
-    if (G.page == PG_SEQ) { draw_seq_lane(k, y); return; }
+    if (grid_on ? G.screen : G.page == PG_SEQ) { draw_seq_lane(k, y); return; }
     /* waveform */
     if (grid_on) well(LANE_X, y, LANE_W, LANE_H, on ? C_PANEL2 : C_PANEL);
     else fill(LANE_X, y, LANE_W, LANE_H, on ? C_PANEL2 : C_PANEL, 255);
@@ -2916,15 +2988,15 @@ static void grid_dims(int pg, int *ncol, int *maxr)
     }
 }
 
-static void draw_grid(int y0, int y1)
+static void draw_grid(int x0, int w, int y0, int y1)
 {
     int pg = G.page, cur = PAGE_ROWS[pg][G.sel_row[pg]];
     int ncol, maxr; grid_dims(pg, &ncol, &maxr);
-    int gap = 8, cw = (SW - 32 - (ncol - 1) * gap) / ncol, th = 24;
+    int gap = 8, cw = (w - (ncol - 1) * gap) / ncol, th = 24;
     int rh = (y1 - y0 - th) / (maxr ? maxr : 1); if (rh > 110) rh = 110;   /* fewer rows: taller cells, bigger knobs */
     int c = -1, r = 0;
     for (int i = 0; GRID[pg][i] != ROW_END; i++) {
-        int id = GRID[pg][i], x = 16 + c * (cw + gap), y = y0 + th + r * rh;
+        int id = GRID[pg][i], x = x0 + c * (cw + gap), y = y0 + th + r * rh;
         if (id <= GCOL(0)) {
             c++; r = 0; x += cw + gap;
             char t[48]; snprintf(t, sizeof t, GRID_TITLE[GCOL(0) - id], G.sel + 1);
@@ -3074,8 +3146,9 @@ static void draw(void)
         if (grid_on) tape_l(316 + shown * 17 + 4, 15, e->tr.running ? C_TEXT : C_DIM, 0.75f, tb, 716 - (316 + shown * 17 + 4));
         else text(316 + shown * 18 + 8, 16, e->tr.running ? C_TEXT : C_DIM, 0.9f, tb);
     }
-    int grid = grid_page(G.page);
-    int lst = grid_on && !grid;   /* MIDI, FILES: a list, laid out like the others */
+    int shown = page_shown();   /* the one-screen layout: only with a pop-up up */
+    int grid = shown && grid_page(G.page);
+    int lst = grid_on && shown && !grid;   /* MIDI, FILES: a list, laid out like the others */
     if (grid_on) {
         /* the new layout: the meters up here, thin */
         static const char *const ml[2] = { "IN", "OUT" };
@@ -3113,45 +3186,52 @@ static void draw(void)
         text_right(1008, 18, G.in_failed ? C_REC : C_DIM, 0.8f, nm);
     }
 
-    /* the lanes are the same on every page (the controls fit in what's below), so
-     * moving between pages never moves the waveforms */
-    G.lane_h = grid_on ? LANE_H_GRID : 66;
+    /* the one-screen layout: the four lanes fill the screen (looping, or their scatter steps on the SEQ
+     * screen, with the mix's under them); the settings come up in a pop-up over them. The old lists:
+     * the lanes are the same on every page (the controls fit in what's below) */
+    G.lane_h = grid_on ? (G.screen ? LANE_H_SEQ : LANE_H_GRID) : 66;
     for (int k = 0; k < CD_TRACKS; k++) draw_lane(k);
     int ym = LANE_Y + CD_TRACKS * LANE_STEP + (grid_on ? 0 : 12);
 
     /* meters */
-    if (G.page == PG_SEQ && !grid) draw_master_seq(342, 38);
-    else if (!grid_on) {
+    if (grid_on) { if (G.screen) draw_master_seq(ym, MSEQ_H_GRID); }
+    else if (G.page == PG_SEQ) draw_master_seq(342, 38);
+    else {
         meter(16, ym, 488, "IN", e->in_peak);
         meter(520, ym, 488, "OUT", e->out_peak);
     }
 
-    /* tabs */
-    int ty = grid_on ? PLATE_B_Y + 4 : 384, tbh = grid_on ? 30 : 38;
-    for (int i = 0; i < PG_N; i++) {
-        int x = 16 + i * 142, on = i == G.page;
+    /* the pop-up: the lanes dimmed under it, a plate of its own, its pages' tabs across the top */
+    int lx = 16, lw = 992;   /* where the rows go */
+    if (grid_on && shown) {
+        fill(0, PLATE_H_B + 2, SW, SH - PLATE_H_B - 2, 0x000000, 150);
+        fill(POP_X + 6, POP_Y + 6, POP_W, POP_H, 0x000000, 160);   /* its shadow */
+        if (tex_pop) { SDL_Rect r = { POP_X, POP_Y, POP_W, POP_H }; SDL_RenderCopy(G.ren, tex_pop, NULL, &r); }
+        else fill(POP_X, POP_Y, POP_W, POP_H, ALU, 255);
+        lx = POP_X + 8; lw = POP_W - 16;
+    }
+    int ty = grid_on ? POP_Y + 6 : 384, tbh = grid_on ? 30 : 38;
+    for (int i = 0; (!grid_on || shown) && i < PG_N; i++) {
+        int tw0 = grid_on ? lw / PG_N : 136, x = grid_on ? lx + i * tw0 : 16 + i * 142, on = i == G.page;
         char nmt[24];
         if (i == PG_TRACK) snprintf(nmt, sizeof nmt, "TRACK %d", G.sel + 1);
         else if (i == PG_SEQ) snprintf(nmt, sizeof nmt, "SEQ %d", G.sel + 1);
-        else snprintf(nmt, sizeof nmt, "%s", PAGE_NAME[i]);
+        else snprintf(nmt, sizeof nmt, "%s", i == PG_FILES && grid_on ? "SAVE/FILES" : PAGE_NAME[i]);
         if (grid_on) {
             /* stamped, a lamp beside each: lit on the page you're on */
-            int tw = stamp_w(nmt, 0.8f, 2), tx = x + (136 - tw - 18) / 2 + 18;
+            float ts = 0.8f; int sp = 2;
+            if (stamp_w(nmt, ts, sp) > tw0 - 22) { ts = 0.7f; sp = 1; }
+            int tw = stamp_w(nmt, ts, sp), tx = x + (tw0 - tw - 18) / 2 + 18;
             lamp(tx - 13, ty + tbh / 2, 4, C_ACCENT, on);
-            stamp(tx, ty + (tbh - (int)(FONT_CH * 0.8f)) / 2, 0.8f, 2, nmt);
+            stamp(tx, ty + (tbh - (int)(FONT_CH * ts)) / 2, ts, sp, nmt);
             continue;
         }
         fill(x, ty, 136, tbh, on ? C_PANEL2 : C_PANEL, 255);
         if (on) fill(x, ty + tbh - 4, 136, 4, C_ACCENT, 255);
         text(x + (136 - (int)strlen(nmt) * FONT_CW) / 2, ty + (tbh - FONT_CH) / 2 - 1, on ? C_TEXT : C_DIM, 1.f, nmt);
     }
-    if (grid_on) { fill(16, ty + tbh + 1, 992, 1, INK, 110); fill(16, ty + tbh + 2, 992, 1, INK_LIGHT, 150); }
-    if (grid) {
-        /* the tabs stay put too: SEQ's mix strip goes under them, over its columns */
-        int gy = ty + tbh + 8;
-        if (G.page == PG_SEQ) { draw_master_seq(gy - 2, MSEQ_H_GRID); gy += MSEQ_H_GRID + 4; }
-        draw_grid(gy, PLATE_B_B - 4);
-    }
+    if (grid_on && shown) { fill(lx, ty + tbh + 1, lw, 1, INK, 110); fill(lx, ty + tbh + 2, lw, 1, INK_LIGHT, 150); }
+    if (grid) draw_grid(lx, lw, ty + tbh + 8, POP_Y + POP_H - 6);
 
     /* rows */
     int y0 = 432, rh = 36;
@@ -3159,34 +3239,44 @@ static void draw(void)
     if (lst) {
         /* titled like the other pages' columns, in cells */
         int hy = ty + tbh + 8;
-        if (G.page == PG_MIDI) { stamp(18, hy + 2, 0.7f, 2, "CONTROL"); stamp(602, hy + 2, 0.7f, 2, "MIDI"); }
-        else { char t[600]; snprintf(t, sizeof t, "RECORDINGS  in %s", G.rec_dir); char tf[90]; fit(tf, sizeof tf, t, 70);
-               stamp(18, hy + 2, 0.7f, 1, tf); stamp(1006 - stamp_w("SIZE", 0.7f, 2), hy + 2, 0.7f, 2, "SIZE"); }
+        if (G.page == PG_MIDI) { stamp(lx + 2, hy + 2, 0.7f, 2, "CONTROL"); stamp(lx + 586, hy + 2, 0.7f, 2, "MIDI"); }
+        else { char t[600]; snprintf(t, sizeof t, "SAVE  /  RECORDINGS  in %s", G.rec_dir); char tf[90]; fit(tf, sizeof tf, t, 70);
+               stamp(lx + 2, hy + 2, 0.7f, 1, tf); stamp(lx + lw - 2 - stamp_w("SIZE", 0.7f, 2), hy + 2, 0.7f, 2, "SIZE"); }
         y0 = hy + 24; rh = 34;
-        G.rows_vis = (PLATE_B_B - 4 - y0) / rh;
+        G.rows_vis = (POP_Y + POP_H - 6 - y0) / rh;
     } else G.rows_vis = ROWS_VISIBLE;
     if (G.sel_row[G.page] >= G.scroll[G.page] + G.rows_vis) G.scroll[G.page] = G.sel_row[G.page] - G.rows_vis + 1;
     int sc0 = G.scroll[G.page];
-    if (G.page == PG_FILES && n == 0) textf(32, y0 + 10, grid_on ? INK : C_DIM, 1.f, "No recordings yet in %s", G.rec_dir);
-    for (int k = 0; !grid && k < G.rows_vis && sc0 + k < n; k++) {
+    if (shown && G.page == PG_FILES && !G.nfiles && sc0 + G.rows_vis > FILE_ACT)
+        textf(lx + 16, y0 + (FILE_ACT - sc0) * rh + 6, grid_on ? INK : C_DIM, 0.8f, "No recordings yet in %s", G.rec_dir);
+    for (int k = 0; shown && !grid && k < G.rows_vis && sc0 + k < n; k++) {
         int i = sc0 + k, y = y0 + k * rh, on = i == G.sel_row[G.page];
         float ts = lst ? 0.8f : 1.f;
         int tyo = lst ? 6 : 4;
-        if (lst) { well(16, y, 986, rh - 6, on ? C_PANEL2 : C_PANEL); if (on) fill(16, y, 4, rh - 6, C_ACCENT, 255); }
+        if (lst) { well(lx, y, lw - 6, rh - 6, on ? C_PANEL2 : C_PANEL); if (on) fill(lx, y, 4, rh - 6, C_ACCENT, 255); }
         else if (on) { fill(16, y, 992, rh - 4, C_PANEL2, 255); fill(16, y, 5, rh - 4, C_ACCENT, 255); }
         char v[300], nm2[120];
+        if (G.page == PG_FILES && i < FILE_ACT) {
+            /* saving, from here as with SELECT + START / SELECT + A */
+            if (i == 0) snprintf(nm2, sizeof nm2, "Save the mix + every track");
+            else snprintf(nm2, sizeof nm2, "Save track %d (its window)", G.sel + 1);
+            text(lx + 16, y + tyo, on ? C_ACCENT : C_TEXT, ts, nm2);
+            text_right(lx + lw - 24, y + tyo, C_DIM, ts, i == 0 ? "A  (or SELECT+START)" : "A  (or SELECT+A)");
+            continue;
+        }
         if (G.page == PG_FILES) {
-            fit(nm2, sizeof nm2, G.files[i], 60);
-            text(32, y + tyo, on ? C_TEXT : C_DIM, ts, nm2);
-            snprintf(v, sizeof v, "%.1f MB", G.fsize[i] / 1048576.0);
-            text_right(lst ? 990 : 992, y + tyo, C_DIM, ts, v);
+            int fi = i - FILE_ACT;
+            fit(nm2, sizeof nm2, G.files[fi], 60);
+            text(lx + 16, y + tyo, on ? C_TEXT : C_DIM, ts, nm2);
+            snprintf(v, sizeof v, "%.1f MB", G.fsize[fi] / 1048576.0);
+            text_right(lst ? lx + lw - 24 : 992, y + tyo, C_DIM, ts, v);
             continue;
         }
         if (G.page == PG_MIDI) {
-            text(32, y + tyo, on ? C_TEXT : C_DIM, ts, G.tg[i].name);
+            text(lx + 16, y + tyo, on ? C_TEXT : C_DIM, ts, G.tg[i].name);
             if (G.learn == i) snprintf(v, sizeof v, "%s", (now / 400) & 1 ? "move a control..." : "");
             else bind_str(&G.bind[i], v, sizeof v);
-            text(600, y + tyo, G.learn == i ? C_ACCENT : G.bind[i].type ? (on ? C_ACCENT : C_TEXT) : C_DIM, ts, v);
+            text(lx + 584, y + tyo, G.learn == i ? C_ACCENT : G.bind[i].type ? (on ? C_ACCENT : C_TEXT) : C_DIM, ts, v);
             continue;
         }
         int id = PAGE_ROWS[G.page][i];
@@ -3215,17 +3305,21 @@ static void draw(void)
             text(300, y + 4, id == ROW_DIAG ? (on ? C_ACCENT : C_TEXT) : C_DIM, id == ROW_DIAG ? 0.8f : 1.f, v);
         }
     }
-    if (!grid && n > G.rows_vis) {
+    if (shown && !grid && n > G.rows_vis) {
         int th = G.rows_vis * rh * G.rows_vis / n;
-        fill(1010, y0 + sc0 * (G.rows_vis * rh - th) / (n - G.rows_vis), 4, th, C_DIM, 200);
+        fill(lst ? lx + lw - 4 : 1010, y0 + sc0 * (G.rows_vis * rh - th) / (n - G.rows_vis), 4, th, C_DIM, 200);
     }
 
     /* footer */
     if (!grid_on) fill(0, 728, SW, 40, C_PANEL, 255);
-    const char *hint = G.page == PG_FILES ? "A load into track   Y delete   B play   START+UP/DN track   L1/R1 tab"
-        : G.page == PG_MIDI ? "A learn (move a knob / hit a pad)   Y unmap   B cancel   L1/R1 tab"
+    const char *hint = shown && G.page == PG_FILES ? (grid_on ? "A save / load into the track   Y delete   L1/R1 pop-up   B close"
+                                                             : "A load into track   Y delete   B play   START+UP/DN track   L1/R1 tab")
+        : shown && G.page == PG_MIDI ? (grid_on ? "A learn (move a knob / hit a pad)   Y unmap   B cancel / close   L1/R1 pop-up"
+                                                : "A learn (move a knob / hit a pad)   Y unmap   B cancel   L1/R1 tab")
         : G.held[A_SEL] ? "SEL+ START save  A trk  B undo  X erase  Y resamp  L2 mute  R2 all  UP fx  DN rev  RT xy  L1 scatter  R1 next"
                         : G.held[A_START] ? "START+ UP/DOWN track   (tap START: play / stop all)"
+                        : grid_on ? (G.screen ? "A rec  B play  X dub  Y rev  UP/DN track  L1/R1 loops  tap SELECT: scatter settings"
+                                              : "A rec  B play (hold: erase)  X dub  Y rev  UP/DN track  L1/R1 SEQ  tap SELECT: settings")
                         : "A rec  B play (hold: erase)  X dub  Y rev  START+UP/DN track  START all  hold SELECT / MENU";
     if (grid && !G.held[A_SEL]) {
         /* the selected control in full, and how to work the page */
@@ -3235,9 +3329,12 @@ static void draw(void)
         int nw = text(16, 736, C_TEXT, 0.9f, row_label(id));
         char vf[100]; fit(vf, sizeof vf, v, 50);
         text(16 + nw + 16, 736, C_ACCENT, 0.9f, vf);
-        text_right(1008, 739, C_DIM, 0.75f, "UP/DN move  L/R set  hold SELECT");
+        text_right(1008, 739, C_DIM, 0.75f, "UP/DN move  L/R set  L1/R1 pop-up  B close");
     } else
-    text(16, 736 + (G.held[A_SEL] && G.page < PG_MIDI ? 3 : 0), C_DIM, G.held[A_SEL] && G.page < PG_MIDI ? 0.75f : 0.9f, hint);
+    {
+        int small = G.held[A_SEL] && (G.page < PG_MIDI || !shown);
+        text(16, 736 + (small ? 3 : 0), C_DIM, small ? 0.75f : grid_on && !shown ? 0.8f : 0.9f, hint);
+    }
 
     if (uap_is_open()) {
         static const UapDraw pd = { pop_fill, pop_text, FONT_CW, FONT_CH + 6, 0, C_PANEL, C_PANEL2, C_ACCENT, C_TEXT, C_DIM,
@@ -3324,8 +3421,15 @@ static int selftest(const char *shot_dir)
     CHECK(mx > 0.05f, "take contains input signal");
 
     /* track 2: waits for the bar, stops on the bar (about 1.5 bars played -> 2 bars) */
-    G.held[A_R2] = 1; G.held_since[A_R2] = SDL_GetTicks(); G.trig_used[A_R2] = 0; set_held(A_R2, 0);
-    CHECK(G.sel == 1, "R2 tap selects track 2");
+    if (grid_on) {
+        G.held[A_R2] = 1; G.held_since[A_R2] = SDL_GetTicks(); G.trig_used[A_R2] = 0; set_held(A_R2, 0);
+        CHECK(G.sel == 0, "an R2 tap leaves the track (the arrows pick it)");
+        set_held(A_DOWN, 1); set_held(A_DOWN, 0);
+        CHECK(G.sel == 1, "DOWN selects track 2");
+    } else {
+        G.held[A_R2] = 1; G.held_since[A_R2] = SDL_GetTicks(); G.trig_used[A_R2] = 0; set_held(A_R2, 0);
+        CHECK(G.sel == 1, "R2 tap selects track 2");
+    }
     do_action(ACT_REC, 1); WAITMS(60);
     CHECK(t2->rec_state == ST_ARMED || t2->rec_state == ST_REC, "track 2 armed for the next bar");
     { Uint32 t0 = SDL_GetTicks(); while (t2->rec_state != ST_REC && SDL_GetTicks() - t0 < 3000) WAITMS(5); }
@@ -3343,7 +3447,27 @@ static int selftest(const char *shot_dir)
     t2->p[P_PAN] = -0.6f;
     e->p[P_FILT_MODE] = 1; e->p[P_CUTOFF] = 0.6f; e->p[P_RESO] = 0.5f;
     e->p[P_DLY_SYNC] = 3; e->p[P_DLY_MIX] = 0.5f; e->p[P_BITS] = 8; e->p[P_DRIVE] = 0.3f;
-    G.page = PG_FX;
+    /* the one-screen layout: the lanes alone; L1 / R1 switch the screen, a SELECT tap brings up the
+     * settings in a pop-up (L1 / R1 there: the next), B puts it away */
+    if (grid_on) {
+        WAITMS(100); SHOT("shot_main");
+        G.sel = 1;
+        set_held(A_UP, 1); set_held(A_UP, 0);
+        CHECK(G.sel == 0 && !G.pop, "the lanes alone: UP picks the track above");
+        set_held(A_L1, 1); set_held(A_L1, 0);
+        CHECK(G.screen == 1 && !G.pop, "L1: the SEQ screen");
+        WAITMS(100); SHOT("shot_seq_screen");
+        set_held(A_SEL, 1); set_held(A_SEL, 0);
+        CHECK(G.pop && G.page == PG_SEQ, "a SELECT tap on the SEQ screen: the scatter settings' pop-up");
+        set_held(A_R1, 1); set_held(A_R1, 0);
+        CHECK(G.pop && G.page == PG_FX && G.screen == 1, "R1 in the pop-up: the next one");
+        set_held(A_B, 1); set_held(A_B, 0);
+        CHECK(!G.pop && t1->playing, "B closes the pop-up (the track plays on)");
+        set_held(A_R1, 1); set_held(A_R1, 0);
+        set_held(A_SEL, 1); set_held(A_SEL, 0);
+        CHECK(G.screen == 0 && G.pop && G.page == PG_FX, "the loop screen again; a SELECT tap: the pop-up last used");
+    }
+    G.page = PG_FX; G.pop = 1;
     WAITMS(500);
     CHECK(e->out_peak > 0.01f, "processed mix is audible");
     SHOT("shot_fx");
@@ -3371,10 +3495,11 @@ static int selftest(const char *shot_dir)
     set_held(A_SEL, 1); set_held(A_L1, 1); set_held(A_L1, 0); set_held(A_R1, 1); set_held(A_R1, 0); set_held(A_SEL, 0);
     CHECK(t2->p[P_SC_MODE] == SC_SCATTER && t2->p[P_SC_VAR] == 1 && G.running, "SELECT + L1 / R1: scatter on, the next variation");
     t2->p[P_SC_AMOUNT] = 1.f; t2->p[P_SC_DIV] = SC_SZ_8T;
-    G.page = PG_SEQ; G.sel_row[PG_SEQ] = 1;
+    G.page = PG_SEQ; G.sel_row[PG_SEQ] = 1; G.screen = 1; G.pop = 0;
     WAITMS(600);
     CHECK(t2->sc_pos_i >= 0 && e->out_peak > 0.01f, "scatter plays track 2's slices");
     SHOT("shot_scatter");
+    G.pop = 1;
     set_held(A_SEL, 1); set_held(A_L1, 1); set_held(A_L1, 0); set_held(A_SEL, 0);
     WAITMS(100);
     CHECK(t2->p[P_SC_MODE] == SC_OFF && t2->sc_pos_i == -1, "SELECT + L1 again: scatter off");
@@ -3393,7 +3518,7 @@ static int selftest(const char *shot_dir)
     t2->p[P_SC_MODE] = SC_OFF;
     WAITMS(100);
     CHECK(e->p[P_MSC_MODE] == SC_OFF && e->msc.pos_ago == -1, "SELECT + L1 again: the master scatter off");
-    G.page = PG_FX;
+    G.page = PG_FX; G.screen = 0;
 
     float before = t1->buf[2 * (t1->len / 3)];
     G.sel = 0;
