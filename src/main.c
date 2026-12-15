@@ -1650,11 +1650,14 @@ static int key_action(int k)
 
 static void open_pads(void)
 {
+    /* On NextUI the stock firmware's SDL maps the Brick's pad by position (A, the right-hand button, as
+     * SDL's B): there the raw buttons are read, numbered as NextUI numbers them (load_cfg) */
+    int raw_only = G.joy_trig_axes;
     for (int i = 0; i < SDL_NumJoysticks(); i++) {
-        if (SDL_IsGameController(i)) { if (SDL_GameControllerOpen(i)) G.have_gc = 1; }
+        if (!raw_only && SDL_IsGameController(i)) { if (SDL_GameControllerOpen(i)) G.have_gc = 1; }
         else SDL_JoystickOpen(i);
         perf_log("PAD", "SDL pad %d: %s (%s)", i, SDL_JoystickNameForIndex(i),
-                 SDL_IsGameController(i) ? "controller" : "raw joystick");
+                 !raw_only && SDL_IsGameController(i) ? "controller" : "raw joystick");
     }
 }
 
