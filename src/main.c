@@ -1578,11 +1578,12 @@ static void press(int a)
     }
 }
 
-/* L2 / R2 tapped on their own pick the track (held, they're fine / coarse for the d-pad);
+/* the old lists: L2 / R2 tapped on their own pick the track (the one-screen layout picks it with the
+ * d-pad's up / down; held, they're fine / coarse for the d-pad);
  * START tapped on its own plays / stops every track (held, the d-pad's up / down pick the track) */
 static void release(int a)
 {
-    if ((a == A_L2 || a == A_R2) && !G.trig_used[a] && !G.held[A_SEL] && SDL_GetTicks() - G.held_since[a] < 600)
+    if (!grid_on && (a == A_L2 || a == A_R2) && !G.trig_used[a] && !G.held[A_SEL] && SDL_GetTicks() - G.held_since[a] < 600)
         do_action(a == A_L2 ? ACT_PREV : ACT_NEXT, G.sel);
     if (a == A_START && !G.trig_used[a] && !G.held[A_SEL] && SDL_GetTicks() - G.held_since[a] < 600)
         play_all();
@@ -3420,8 +3421,15 @@ static int selftest(const char *shot_dir)
     CHECK(mx > 0.05f, "take contains input signal");
 
     /* track 2: waits for the bar, stops on the bar (about 1.5 bars played -> 2 bars) */
-    G.held[A_R2] = 1; G.held_since[A_R2] = SDL_GetTicks(); G.trig_used[A_R2] = 0; set_held(A_R2, 0);
-    CHECK(G.sel == 1, "R2 tap selects track 2");
+    if (grid_on) {
+        G.held[A_R2] = 1; G.held_since[A_R2] = SDL_GetTicks(); G.trig_used[A_R2] = 0; set_held(A_R2, 0);
+        CHECK(G.sel == 0, "an R2 tap leaves the track (the arrows pick it)");
+        set_held(A_DOWN, 1); set_held(A_DOWN, 0);
+        CHECK(G.sel == 1, "DOWN selects track 2");
+    } else {
+        G.held[A_R2] = 1; G.held_since[A_R2] = SDL_GetTicks(); G.trig_used[A_R2] = 0; set_held(A_R2, 0);
+        CHECK(G.sel == 1, "R2 tap selects track 2");
+    }
     do_action(ACT_REC, 1); WAITMS(60);
     CHECK(t2->rec_state == ST_ARMED || t2->rec_state == ST_REC, "track 2 armed for the next bar");
     { Uint32 t0 = SDL_GetTicks(); while (t2->rec_state != ST_REC && SDL_GetTicks() - t0 < 3000) WAITMS(5); }

@@ -90,7 +90,7 @@ SAVE/FILES), and **B** or another SELECT tap to put it away. The sound carries o
 SAVE/FILES saves the mix and every track, or the selected track, and loads or deletes recordings.
 (`CONDUIT_GRID=0` still gives the old layout of lists and tabs.)
 
-Everything acts on the **selected track** (highlighted; ↑ / ↓ on the main screen, hold START and press ↑ / ↓ in a pop-up, or tap L2 / R2).
+Everything acts on the **selected track** (highlighted; ↑ / ↓ on either screen, or hold START and press ↑ / ↓ while a pop-up is up).
 
 | Button | Action |
 |---|---|
@@ -100,7 +100,7 @@ Everything acts on the **selected track** (highlighted; ↑ / ↓ on the main sc
 | Y | Reverse. FILES: delete (press twice). MIDI: unmap |
 | START (tap) | Play / stop all tracks (synced tracks come back in time with the bar) |
 | START + ↑ / ↓ | Track above / below (hold START, tap the d-pad; in a pop-up the d-pad on its own moves through the settings) |
-| L2 / R2 (tap) | Previous / next track |
+| L2 / R2 | Held, in a pop-up: fine / coarse for ←→ (`CONDUIT_GRID=0`: a tap picks the previous / next track) |
 | SELECT (tap) | Settings pop-up up / down |
 | D-pad ↑↓ | Main screen: track above / below. In a pop-up: select setting, down a column, then on to the top of the next |
 | D-pad ←→ | In a pop-up: change value (hold **L2** for fine, **R2** for coarse) |
@@ -274,7 +274,7 @@ The **EFFECTS** tab holds everything after the tracks, in five columns:
 Scatter cuts a track's loop window into slices and plays them in a pattern,
 like a DJ's scatter effect, or granular playback with long grains. Its
 settings are in the **SEQ** pop-up (tap SELECT on the SEQ screen), for the selected track (↑ / ↓ on
-the screen, START + ↑ / ↓ or L2/R2 picks another). On the **SEQ screen** (L1 / R1 from the loop
+the screen, START + ↑ / ↓ in the pop-up picks another). On the **SEQ screen** (L1 / R1 from the loop
 screen) each track's lane shows the steps of the bar it's playing, as on a step sequencer:
 
 - Each step shows the audio it plays: the track's own under the steps the
