@@ -16,6 +16,7 @@
 #include "namepop.h"    /* lib/brickio: the name pop-up (name a save, and the folder it goes in) */
 #include "samplefs.h"   /* lib/brickio: sample names, folders and listing, the same in every app */
 #include "route.h"      /* multichannel: brickio's channels to and from the engine's lanes */
+#include "plat.h"       /* lib/brickio: the firmware (MustardOS or NextUI) and its board */
 
 #include <ctype.h>
 #include <dirent.h>
@@ -331,6 +332,7 @@ typedef struct {
     int upd_auto, upd_open, upd_asked, upd_tries, upd_ate[A_N];
     Uint32 upd_next, relaunch_at;
     int joy_map[A_N];   /* raw joystick button index, -1 = none */
+    int joy_trig_axes;  /* NextUI: L2 / R2 are the raw joystick's axes 2 and 5, not buttons */
     int have_gc, swap_ab, last_raw_btn, axis_held[2];
     float ax[4];        /* sticks: left x/y, right x/y, -1..1 */
     int flick[4];       /* a stick pushed past halfway (edge-triggered moves) */
@@ -498,19 +500,19 @@ static float clamp_param(int id, float x) { const ParamDesc *d = &PD[id]; return
 
 static void load_cfg(void)
 {
-    /* defaults for MustardOS's "muOS-Keys" joystick when SDL has no
-     * GameController mapping, numbered as in MustardOS's device/tui-brick*
-     * maps (the Brick Pro's one higher, the board MustardOS names telling
-     * them apart); override with joy_<action>= in conduit.cfg */
+    /* defaults for the raw joystick when SDL has no GameController mapping; override with joy_<action>= in
+     * conduit.cfg. MustardOS's "muOS-Keys", numbered as in its device/tui-brick* maps (the Brick Pro's one
+     * higher, the board MustardOS names telling them apart). NextUI's, as its tg5040 platform.h numbers them
+     * (the same on the Brick and the Brick Pro), with L2 / R2 on axes 2 and 5 */
     static const int brick[A_N] = { -1, -1, -1, -1, 5, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14 };
     static const int brickpro[A_N] = { -1, -1, -1, -1, 6, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
-    char board[64] = "";
-    FILE *bf = fopen("/opt/muos/device/config/board/name", "r");
-    if (bf) {
-        if (!fgets(board, sizeof board, bf)) board[0] = 0;
-        fclose(bf);
-    }
-    memcpy(G.joy_map, strstr(board, "pro") ? brickpro : brick, sizeof brick);
+    static const int nextui[A_N] = { -1, -1, -1, -1, 1, 0, 3, 2, 4, 5, -1, -1, 6, 7, 8 };
+    Plat plat = plat_get();
+    char board[64];
+    plat_board(plat, board, sizeof board);
+    G.joy_trig_axes = plat == PLAT_NEXTUI;
+    if (plat == PLAT_NEXTUI) memcpy(G.joy_map, nextui, sizeof nextui);
+    else memcpy(G.joy_map, plat_is_pro(board) == 1 ? brickpro : brick, sizeof brick);
     FILE *f = fopen(G.cfg_path, "r");
     if (!f) return;
     char line[512];
@@ -1696,6 +1698,8 @@ static void handle_event(SDL_Event *e)
         if (G.have_gc) break;
         if (e->jaxis.axis == 0) { set_held(A_LEFT, e->jaxis.value < -16000); set_held(A_RIGHT, e->jaxis.value > 16000); }
         if (e->jaxis.axis == 1) { set_held(A_UP, e->jaxis.value < -16000); set_held(A_DOWN, e->jaxis.value > 16000); }
+        if (G.joy_trig_axes && e->jaxis.axis == 2) set_held(A_L2, e->jaxis.value > 16000);
+        if (G.joy_trig_axes && e->jaxis.axis == 5) set_held(A_R2, e->jaxis.value > 16000);
         break;
     case SDL_AUDIODEVICEADDED:
         if (G.bio) { ua_event(e); break; }

@@ -32,7 +32,11 @@ in `third_party/` and a link-time stand-in for the device's `libSDL2-2.0.so.0`
 `make package` makes one package, `build/Conduit-mustardos.muxapp`: the app folder (`Apps/Conduit` in
 this repo) in `Conduit/`, plus `mustardos/mux_launch.sh`, `wake_screen.sh` (run through
 `CONDUIT_SCREEN_WAKE` once the window is up, as the screen can stay dark on MustardOS) and the list
-glyph. Only MustardOS is built for: no TrimUI OS or KNULLI packages.
+glyph. MustardOS is the released target. `make package-nextui` also makes `build/Conduit-nextui.zip`, a NextUI
+pak (`Tools/tg5040/Conduit.pak`, the same app folder, its `launch.sh` run by NextUI) for testing the two
+firmwares side by side; it is a CI artifact, not a release asset. The firmware is told apart by brickio's
+`plat.h` (the log's SYS line, and the raw joystick's defaults in `load_cfg`: NextUI numbers the Brick's buttons
+B 0, A 1, Y 2, X 3 ... MENU 8, with L2 / R2 on axes 2 and 5). No TrimUI OS or KNULLI packages.
 
 The app updates itself from this repo's latest GitHub release (`src/update.c`, `src/net.c` with Mbed TLS,
 `Apps/Conduit/cacert.pem`; the same updater as Columbia Street's and Jaffedrone's): releases must stay

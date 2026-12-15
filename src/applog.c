@@ -5,6 +5,7 @@
  * crash and signal handlers, INPUT) is Conduit's. */
 #define _GNU_SOURCE
 #include "applog.h"
+#include "plat.h" /* lib/brickio: the firmware */
 
 #include <dirent.h>
 #include <errno.h>
@@ -160,9 +161,10 @@ static uintptr_t exe_base, exe_end;
 
 static void system_line(void)
 {
-    char board[64], gov[32], fw[64], kern[128];
-    read_line("/opt/muos/device/config/board/name", board, sizeof board);
-    read_line("/opt/muos/config/system/version", fw, sizeof fw);
+    char board[64], gov[32], fw[64] = "", kern[128];
+    Plat plat = plat_get();
+    plat_board(plat, board, sizeof board);
+    if (plat == PLAT_MUSTARDOS) read_line("/opt/muos/config/system/version", fw, sizeof fw);
     read_line("/proc/version", kern, sizeof kern);
     read_line(CPU "cpu0/cpufreq/scaling_governor", gov, sizeof gov);
     max_khz = read_num(CPU "cpu0/cpufreq/scaling_max_freq");
@@ -173,8 +175,8 @@ static void system_line(void)
         snprintf(clock, sizeof clock, "%ld-%ld MHz", min_khz / 1000, max_khz / 1000);
     if (temperature() >= 0)
         snprintf(temp, sizeof temp, "%ld C", temperature());
-    perf_log("SYS", "MustardOS%s%s%s%s, build %s, %ld cores, governor %s, %s, memory %ld MB (%ld free), %s",
-             fw[0] ? " " : "", fw, board[0] ? ", board " : "", board, build_name ? build_name : "?",
+    perf_log("SYS", "%s%s%s%s%s, build %s, %ld cores, governor %s, %s, memory %ld MB (%ld free), %s",
+             plat_name(plat), fw[0] ? " " : "", fw, board[0] ? ", board " : "", board, build_name ? build_name : "?",
              sysconf(_SC_NPROCESSORS_ONLN), gov[0] ? gov : "?", clock,
              pages > 0 ? pages * (psz / 1024) / 1024 : -1, avail > 0 ? avail * (psz / 1024) / 1024 : -1, temp);
     perf_log("SYS", "%s", kern[0] ? kern : "kernel ?");
