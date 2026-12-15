@@ -7,6 +7,8 @@
 #   make test-e2e        the desktop build, run headless on SDL's disk audio driver
 #   make package         the TrimUI build + build/Conduit-mustardos.muxapp, the MustardOS application archive
 #   make install SD=/path/to/card   copy the app onto a mounted MustardOS card (MUOS/application/Conduit)
+#   make package-nextui  the TrimUI build + build/Conduit-nextui.zip, a NextUI pak (Tools/tg5040/Conduit.pak):
+#                        unzip it at the root of a NextUI card. For testing beside MustardOS; not yet released
 #   make update-test     install a fake release over a test app folder, the way the app updates itself
 #   make version         print the version: CONDUIT_VERSION in src/main.c, or VERSION=x.y.z when given
 #                        (CI passes the release tag's version, so a release is built as v<tag>)
@@ -164,6 +166,29 @@ build/Conduit-mustardos.muxapp: build/trimui/$(APP) $(shell find $(APPDIR) $(MUX
 	cd build/mux && zip -qr ../Conduit-mustardos.muxapp Conduit
 	@echo "$@ ready: copy it into ARCHIVE on the MustardOS card and install it from the Archive Manager"
 
+# --- NextUI: a pak is a folder with a launch.sh in Tools/<platform> on the card (tg5040: the Brick, Brick Pro,
+# Smart Pro); NextUI runs it as root with its menu closed. The app folder's own launch.sh is the pak's: it
+# needs nothing from MustardOS (mux_launch.sh is MustardOS's wrapper around it). NextUI has no idle mute or
+# sleep while a pak runs, so nothing keeps it awake. The updater still fetches the MustardOS package (the same
+# app folder), so an update keeps a NextUI install working.
+NEXTUI_PAK := build/nextui/Tools/tg5040/Conduit.pak
+package-nextui: build/Conduit-nextui.zip
+build/Conduit-nextui.zip: build/trimui/$(APP) $(shell find $(APPDIR) lib/brickio/kmod -type f) LICENSE README.md $(MBED_SRC)
+	rm -rf build/nextui $@
+	mkdir -p $(NEXTUI_PAK)
+	cp -r $(APPDIR)/. $(NEXTUI_PAK)/
+	rm -f $(NEXTUI_PAK)/conduit.cfg $(NEXTUI_PAK)/log*.txt $(NEXTUI_PAK)/sysinfo.txt $(NEXTUI_PAK)/conduit_diag.txt \
+		$(NEXTUI_PAK)/recordings/*.wav
+	cp build/trimui/$(APP) $(NEXTUI_PAK)/$(APP)
+	cp lib/brickio/kmod/snd-usb-audio-bk.ko lib/brickio/kmod/bk-usb-audio.sh $(NEXTUI_PAK)/
+	cp LICENSE $(NEXTUI_PAK)/LICENSE.txt
+	cp $(MBED_DIR)/LICENSE $(NEXTUI_PAK)/LICENSE-mbedtls.txt
+	cp README.md $(NEXTUI_PAK)/README.md
+	echo $(VERSION) > $(NEXTUI_PAK)/VERSION
+	chmod +x $(NEXTUI_PAK)/launch.sh $(NEXTUI_PAK)/conduit_diag.sh $(NEXTUI_PAK)/sysinfo.sh $(NEXTUI_PAK)/$(APP) $(NEXTUI_PAK)/bk-usb-audio.sh
+	cd build/nextui && zip -qr ../Conduit-nextui.zip Tools
+	@echo "$@ ready: unzip it at the root of the NextUI card (Tools/tg5040/Conduit.pak)"
+
 INSTALL_DIR = $(SD)/MUOS/application/Conduit
 INSTALL_ROOT = $(SD)/MUOS
 INSTALL_FROM = build/mux/Conduit
@@ -180,4 +205,4 @@ version:
 clean:
 	rm -rf build
 
-.PHONY: FORCE all desktop test test-e2e update-test font package install version clean
+.PHONY: FORCE all desktop test test-e2e update-test font package package-nextui install version clean

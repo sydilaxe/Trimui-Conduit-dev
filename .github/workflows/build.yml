@@ -66,6 +66,18 @@ jobs:
           # MustardOS's Archive Manager refuses absolute and .. paths, and anything not a file or folder
           if unzip -Z1 $m | grep -Eq '^/|(^|/)\.\.(/|$)|\\'; then echo "::error::$m has unsafe paths"; exit 1; fi
           if unzip -Zl $m | grep -Eq '^[bclps]'; then echo "::error::$m has links or devices"; exit 1; fi
+      - name: NextUI test package (Tools/tg5040/Conduit.pak)
+        run: |
+          make package-nextui
+          z=build/Conduit-nextui.zip
+          for f in conduit launch.sh conduit_diag.sh sysinfo.sh cacert.pem LICENSE-mbedtls.txt snd-usb-audio-bk.ko; do
+            unzip -l $z | grep -q "Tools/tg5040/Conduit.pak/$f$" || { echo "::error::$z has no $f"; exit 1; }
+          done
+          unzip -p $z Tools/tg5040/Conduit.pak/conduit | cmp -s - build/trimui/conduit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Conduit-nextui
+          path: build/Conduit-nextui.zip
       - uses: actions/upload-artifact@v4
         with:
           name: Conduit-mustardos

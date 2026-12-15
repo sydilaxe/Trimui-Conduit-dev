@@ -554,6 +554,15 @@ With the card mounted on a computer you can also run `make install SD=/path/to/c
 Recordings go to `recordings/` inside the app folder (on the MicroSD card).
 To change this, set `CONDUIT_REC_DIR` in the launcher.
 
+### NextUI (testing)
+
+For comparing the two firmwares, there is also a NextUI test package, `Conduit-nextui.zip`, in the
+artifacts of each run on the Actions tab (or `make package-nextui`). Unzip it at the root of a NextUI
+card: it makes `Tools/tg5040/Conduit.pak`, and Conduit shows under **Tools**. It is the same app, with
+the same settings and log; the audio mode turns Wi-Fi off through the stock `/etc/wifi/wifi_init.sh`, as
+NextUI does. Not yet tried on a Brick under NextUI: if the buttons don't answer, `log.txt`'s PAD lines and
+`joy_<action>=` lines in `conduit.cfg` set them.
+
 ### Updates
 
 Conduit updates itself, as Columbia Street, HI5, RadioScan and Jaffedrone do. A few seconds after it
