@@ -14,12 +14,20 @@ static int fails;
 #define FR 64
 #define GUARD 1234.5f
 
-static Route mk(int mc, int out_layout, int in_mode, const int src[CD_TRACKS], int in_pair, int out_pair)
+/* a routing: one of the presets, every input MAIN IN, or the inputs given (UAR_IN_*) */
+static UarRouting rt_of(int preset, const int in[CD_TRACKS])
 {
-    RouteSettings s = { .mc = mc, .out_layout = out_layout, .in_mode = in_mode, .in_pair = in_pair, .out_pair = out_pair };
-    for (int k = 0; k < CD_TRACKS; k++) s.trk_src[k] = src ? src[k] : MC_SRC_PAIR1 + k;
+    UarRouting u;
+    route_default(&u);
+    ROUTE_PRESETS[preset].fill(&u, CD_TRACKS);
+    for (int k = 0; k < CD_TRACKS && in; k++) u.l[k].in = (unsigned char)in[k];
+    return u;
+}
+static Route mk(int preset, const int in[CD_TRACKS], int in_ch, int out_ch, int in_pair, int out_pair)
+{
+    UarRouting u = rt_of(preset, in);
     Route r;
-    route_build(&r, &s);
+    route_build(&r, &u, in_ch, out_ch, in_pair, out_pair);
     return r;
 }
 
@@ -60,7 +68,7 @@ static void test_off(void)
 {
     char m[160];
     for (int och = 1; och <= 8; och *= 2) {
-        Route r = mk(0, 0, 0, NULL, 0, 0);
+        Route r = mk(ROUTE_MIX_ONLY, NULL, 2, och, 0, 0);
         fill_src(0);
         run_out(&r, och, 1);
         int ok = guard_ok(och);
@@ -69,23 +77,24 @@ static void test_off(void)
             ok = ok && chan_is(och, 0, 0.1f) && chan_is(och, 1, 0.2f);
             for (int c = 2; c < och; c++) ok = ok && chan_is(och, c, 0.f);
         }
-        snprintf(m, sizeof m, "off, %d ch out: the mix on 1-2 (a mono output (L+R)/2), the rest silent, no track lanes", och);
+        snprintf(m, sizeof m, "MIX ONLY, %d ch out: the mix on 1-2 (a mono output (L+R)/2), the rest silent, no track lanes", och);
         T(ok && !r.need_trk && !r.per_track, m);
     }
     /* the pop-up's output pair 3-4: there on 4 and 8 channels, 1-2 on 2 */
-    Route r = mk(0, 0, 0, NULL, 0, 1);
+    Route r = mk(ROUTE_MIX_ONLY, NULL, 2, 4, 0, 1);
     fill_src(0);
     run_out(&r, 4, 0);
-    T(chan_is(4, 0, 0) && chan_is(4, 1, 0) && chan_is(4, 2, 0.1f) && chan_is(4, 3, 0.2f) && guard_ok(4), "off, output pair 3-4 on 4 ch: the mix on 3-4");
+    T(chan_is(4, 0, 0) && chan_is(4, 1, 0) && chan_is(4, 2, 0.1f) && chan_is(4, 3, 0.2f) && guard_ok(4), "MIX ONLY, output pair 3-4 on 4 ch: the mix on 3-4");
+    r = mk(ROUTE_MIX_ONLY, NULL, 2, 2, 0, 1);
     run_out(&r, 2, 0);
-    T(chan_is(2, 0, 0.1f) && chan_is(2, 1, 0.2f) && guard_ok(2), "off, output pair 3-4 on a 2 ch interface: the mix on 1-2");
+    T(chan_is(2, 0, 0.1f) && chan_is(2, 1, 0.2f) && guard_ok(2), "MIX ONLY, output pair 3-4 on a 2 ch interface: the mix on 1-2");
 }
 
 static void test_mix_tracks(void)
 {
     char m[160];
     for (int och = 2; och <= 8; och *= 2) {
-        Route r = mk(1, MC_OUT_MIX_TRACKS, MC_IN_SHARED, NULL, 0, 1 /* (ignored when on) */);
+        Route r = mk(ROUTE_MIX_TRACKS, NULL, 2, och, 0, 0);
         fill_src(0);
         run_out(&r, och, 1);
         int ok = guard_ok(och) && chan_is(och, 0, 0.1f) && chan_is(och, 1, 0.2f);
@@ -94,9 +103,9 @@ static void test_mix_tracks(void)
             if (2 + k < och) ok = ok && chan_is(och, 2 + k, mono);
         }
         for (int c = 6; c < och; c++) ok = ok && chan_is(och, c, 0.f);
-        snprintf(m, sizeof m, "mix + tracks, %d ch: 1-2 the mix, tracks on 3-%d mono, %d of 4 fit, nothing past out_ch",
-                 och, och < 6 ? och : 6, route_tracks_out(&r, och));
-        T(ok && route_tracks_out(&r, och) == (och == 2 ? 0 : och == 4 ? 2 : 4), m);
+        snprintf(m, sizeof m, "MIX + TRACKS, %d ch: 1-2 the mix, tracks on 3-%d mono, %d of 4 fit, nothing past out_ch",
+                 och, och < 6 ? och : 6, route_tracks_out(&r));
+        T(ok && route_tracks_out(&r) == (och == 2 ? 0 : och == 4 ? 2 : 4) && r.need_trk == (och > 2), m);
     }
 }
 
@@ -104,7 +113,7 @@ static void test_stereo_tracks(void)
 {
     char m[160];
     for (int och = 2; och <= 8; och *= 2) {
-        Route r = mk(1, MC_OUT_STEREO_TRACKS, MC_IN_SHARED, NULL, 0, 0);
+        Route r = mk(ROUTE_STEREO_TRACKS, NULL, 2, och, 0, 0);
         fill_src(0);
         run_out(&r, och, 1);
         int ok = guard_ok(och);
@@ -112,14 +121,24 @@ static void test_stereo_tracks(void)
             float v = 0.3f + 0.1f * (float)k;
             ok = ok && chan_is(och, 2 * k, v) && chan_is(och, 2 * k + 1, 0.5f * v);
         }
-        snprintf(m, sizeof m, "stereo tracks, %d ch: tracks 1-%d on their pairs, no mix, the rest dropped", och, och / 2);
-        T(ok && r.mix_base < 0 && route_tracks_out(&r, och) == och / 2, m);
+        snprintf(m, sizeof m, "STEREO TRACKS, %d ch: tracks 1-%d on their pairs, no mix, the rest into the mix (not sent)", och, och / 2);
+        T(ok && r.mix_base < 0 && route_tracks_out(&r) == och / 2, m);
     }
-    /* an odd count: a pair that doesn't fit whole is dropped, never half written past out_ch */
-    Route r = mk(1, MC_OUT_STEREO_TRACKS, MC_IN_SHARED, NULL, 0, 0);
+    /* an odd count: a pair with only its first channel there is that channel, (L + R) / 2; never past out_ch */
+    Route r = mk(ROUTE_STEREO_TRACKS, NULL, 2, 3, 0, 0);
     fill_src(0);
     run_out(&r, 3, 1);
-    T(guard_ok(3) && chan_is(3, 0, 0.3f) && chan_is(3, 1, 0.15f) && chan_is(3, 2, 0.f), "stereo tracks, 3 ch: track 2's pair dropped whole");
+    T(guard_ok(3) && chan_is(3, 0, 0.3f) && chan_is(3, 1, 0.15f) && chan_is(3, 2, 0.5f * (0.4f + 0.2f)),
+      "STEREO TRACKS, 3 ch: track 2's pair on its first channel, mono");
+    /* the main pair moved off the tracks' (OUT CH 7-8 on 8 ch with MIX + TRACKS): the mix there too */
+    r = mk(ROUTE_MIX_TRACKS, NULL, 2, 8, 0, 3);
+    run_out(&r, 8, 1);
+    T(r.mix_base == 6 && chan_is(8, 6, 0.1f) && chan_is(8, 7, 0.2f) && route_tracks_out(&r) == 4, "MIX + TRACKS, OUT CH 7-8: the mix on 7-8, tracks on 3-6");
+    /* MONO OUT on a track from one input channel, out on a pair: (L + R) / 2 on both */
+    { UarRouting u = rt_of(ROUTE_STEREO_TRACKS, NULL); u.l[1].in = UAR_IN_CH + 2; u.l[1].mono = 1;
+      route_build(&r, &u, 8, 8, 0, 0); run_out(&r, 8, 1);
+      T(chan_is(8, 2, 0.5f * (0.4f + 0.2f)) && chan_is(8, 3, 0.5f * (0.4f + 0.2f)), "MONO OUT: track 2 summed on its pair"); }
+    r = mk(ROUTE_STEREO_TRACKS, NULL, 2, 0, 0, 0);
     run_out(&r, 0, 1);
     T(guard_ok(0), "no output channels: nothing written");
 }
@@ -145,35 +164,77 @@ static int lane_is(int l, int a, int b)
 static void test_inputs(void)
 {
     /* shared: the pop-up's pair, 1-2 where the interface hasn't it, a mono one on both sides */
-    Route r = mk(0, 0, 0, NULL, 2, 0);
+    Route r = mk(ROUTE_MIX_ONLY, NULL, 8, 2, 2, 0);
     fill_in(8); route_input(&r, in8, 8, lanes, FR);
     int ok = 1; for (int l = 0; l <= CD_TRACKS; l++) ok = ok && lane_is(l, 4, 5);
     T(ok, "shared, input pair 5-6 on 8 ch: every lane from 5-6");
+    r = mk(ROUTE_MIX_ONLY, NULL, 4, 2, 2, 0);
     fill_in(4); route_input(&r, in8, 4, lanes, FR);
     T(lane_is(0, 0, 1) && lane_is(3, 0, 1), "shared, input pair 5-6 on 4 ch: 1-2, as brickio picked");
+    r = mk(ROUTE_MIX_ONLY, NULL, 1, 2, 2, 0);
     fill_in(1); route_input(&r, in8, 1, lanes, FR);
     T(lane_is(0, 0, 0) && lane_is(1, 0, 0), "shared, a mono interface: its channel on both sides");
+    r = mk(ROUTE_MIX_ONLY, NULL, 0, 2, 2, 0);
     route_input(&r, in8, 0, lanes, FR);
     T(lane_is(0, -1, -1) && lane_is(4, -1, -1), "no input channels: silence");
 
     /* per track: mono channels on both sides, pairs left and right, past in_ch silent */
-    const int src[CD_TRACKS] = { MC_SRC_MONO1 + 4 /* 5 */, MC_SRC_PAIR1 + 1 /* 3-4 */, MC_SRC_MONO1 + 7 /* 8 */, MC_SRC_PAIR1 + 3 /* 7-8 */ };
-    r = mk(1, MC_OUT_MIX_TRACKS, MC_IN_PER_TRACK, src, 0, 0);
+    const int src[CD_TRACKS] = { UAR_IN_CH + 4 /* 5 */, UAR_IN_PAIR + 1 /* 3-4 */, UAR_IN_CH + 7 /* 8 */, UAR_IN_PAIR + 3 /* 7-8 */ };
+    r = mk(ROUTE_MIX_TRACKS, src, 8, 8, 0, 0);
     fill_in(8); route_input(&r, in8, 8, lanes, FR);
     T(lane_is(0, 0, 1) && lane_is(1, 4, 4) && lane_is(2, 2, 3) && lane_is(3, 7, 7) && lane_is(4, 6, 7),
       "per track, 8 ch: mono 5 on both sides, 3-4, mono 8, 7-8; the shared lane 1-2");
+    r = mk(ROUTE_MIX_TRACKS, src, 4, 8, 0, 0);
     fill_in(4); route_input(&r, in8, 4, lanes, FR);
     T(lane_is(1, -1, -1) && lane_is(2, 2, 3) && lane_is(3, -1, -1) && lane_is(4, -1, -1),
       "per track, 4 ch: 3-4 there; 5, 8 and 7-8 past in_ch are silent");
+    r = mk(ROUTE_MIX_TRACKS, src, 2, 8, 0, 0);
     fill_in(2); route_input(&r, in8, 2, lanes, FR);
     T(lane_is(0, 0, 1) && lane_is(1, -1, -1) && lane_is(2, -1, -1), "per track, 2 ch: only the shared lane has sound");
-    T(route_src_fits(MC_SRC_PAIR1 + 3, 8) && !route_src_fits(MC_SRC_PAIR1 + 3, 7) && route_src_fits(MC_SRC_MONO1 + 6, 7) &&
-      !route_src_fits(MC_SRC_MONO1 + 2, 2) && !route_src_fits(MC_SRC_PAIR1, 1), "route_src_fits: what the rows say");
+    /* a pair with only its first channel there: that channel on both sides (brickio's rule) */
+    r = mk(ROUTE_MIX_TRACKS, src, 7, 8, 0, 0);
+    fill_in(7); route_input(&r, in8, 7, lanes, FR);
+    T(lane_is(4, 6, 6), "per track, 7 ch: 7-8 is channel 7 on both sides");
+    /* some tracks from MAIN IN, some their own: MAIN IN ones hear the shared pair */
+    { const int mixed[CD_TRACKS] = { UAR_IN_MAIN, UAR_IN_PAIR + 1, UAR_IN_MAIN, UAR_IN_MAIN };
+      r = mk(ROUTE_MIX_ONLY, mixed, 8, 2, 2, 0);
+      fill_in(8); route_input(&r, in8, 8, lanes, FR);
+      T(r.per_track && !r.need_trk && lane_is(1, 4, 5) && lane_is(2, 2, 3) && lane_is(3, 4, 5), "per track with MIX ONLY: track 2 from 3-4, the rest from MAIN IN 5-6"); }
     /* never a NaN into the engine */
     fill_in(2); in8[6] = NAN; in8[9] = INFINITY;
-    r = mk(0, 0, 0, NULL, 0, 0);
+    r = mk(ROUTE_MIX_ONLY, NULL, 2, 2, 0, 0);
     route_input(&r, in8, 2, lanes, FR);
     T(lanes[3 * CD_LANES] == 0.f && lanes[4 * CD_LANES + 1] == 0.f && isfinite(lanes[5 * CD_LANES]), "a NaN or infinity in comes in as 0");
+}
+
+/* the old conduit.cfg settings, read once; the page's presets; routing.txt */
+void uap_open(int on) { (void)on; }   /* (uar_row_press closes the audio pop-up: not linked here) */
+static void test_legacy(void)
+{
+    static float p[P_COUNT];
+    UarRouting u;
+    route_legacy(&u, p);
+    route_r = u; uar_page_fix(&route_page);
+    T(uar_page_which(&route_page) == ROUTE_MIX_ONLY && u.l[2].in == UAR_IN_MAIN, "old multichannel off: MIX ONLY, MAIN IN");
+    p[P_MC] = 1; p[P_MC_OUT] = MC_OUT_MIX_TRACKS;
+    route_legacy(&route_r, p); uar_page_fix(&route_page);
+    T(uar_page_which(&route_page) == ROUTE_MIX_TRACKS, "old mix + tracks: MIX + TRACKS");
+    p[P_MC_OUT] = MC_OUT_STEREO_TRACKS; p[P_MC_IN] = MC_IN_PER_TRACK;
+    p[P_TRK_IN1] = MC_SRC_MONO1 + 4; p[P_TRK_IN2] = MC_SRC_PAIR1 + 1; p[P_TRK_IN3] = MC_SRC_PAIR1 + 2; p[P_TRK_IN4] = MC_SRC_MONO1;
+    route_legacy(&route_r, p); uar_page_fix(&route_page);
+    T(uar_page_which(&route_page) == ROUTE_STEREO_TRACKS && route_r.l[0].in == UAR_IN_CH + 4 && route_r.l[1].in == UAR_IN_PAIR + 1 &&
+      route_r.l[2].in == UAR_IN_PAIR + 2 && route_r.l[3].in == UAR_IN_CH, "old stereo tracks, per track 5 / 3-4 / 5-6 / 1: the same");
+    char v[96];
+    uar_row_value(v, sizeof v, &route_page);
+    T(!strncmp(v, "STEREO TRACKS", 13), "the pop-up's ROUTING row shows the preset");
+    uar_row_adjust(+1, &route_page);   /* wraps to MIX ONLY, inputs kept */
+    T(uar_page_which(&route_page) == ROUTE_MIX_ONLY && route_r.l[1].in == UAR_IN_PAIR + 1, "ROUTING row: presets step, inputs stay");
+    const char *path = "build/test_routing.txt";
+    UarRouting was = route_r;
+    T(uar_save(&route_page, path), "routing.txt saved");
+    route_default(&route_r);
+    T(uar_load(&route_page, path) && !memcmp(&was, &route_r, sizeof was), "... and read back the same");
+    remove(path);
 }
 
 /* --- the engine ----------------------------------------------------------------------------------- */
@@ -201,7 +262,7 @@ static void test_off_exact(void)
             e->trk[0].p[P_FX_SEND] = 0.5f; e->trk[0].p[P_VERB_SEND] = 0.3f;
             eng_rec_button(e, 0);
         }
-        Route r = mk(0, 0, 0, NULL, in_pair, out_pair);
+        Route r = mk(ROUTE_MIX_ONLY, NULL, ich, och, in_pair, out_pair);
         static float in[256 * 8], st_in[256 * 2], st_out[256 * 2], dev_a[256 * 8], dev_b[256 * 8], ln[256 * CD_LANES], mx[256 * 2];
         double ph = 0;
         int same = 1;
@@ -229,7 +290,7 @@ static void test_off_exact(void)
             if (memcmp(dev_a, dev_b, sizeof(float) * 256 * (size_t)och)) same = 0;
         }
         char m[160];
-        snprintf(m, sizeof m, "multichannel off, %s: the device gets exactly the old path's samples (loop %d frames)",
+        snprintf(m, sizeof m, "MIX ONLY, %s: the device gets exactly the old path's samples (loop %d frames)",
                  dev == 0 ? "a stereo interface" : dev == 1 ? "8 / 8, pairs 3-4 in and 5-6 out" : "the speaker (no input)", a->trk[0].len);
         T(same && (dev == 2 || a->trk[0].len > 0), m);
         eng_free(a); eng_free(b); free(a); free(b);
@@ -301,6 +362,7 @@ int main(void)
     test_mix_tracks();
     test_stereo_tracks();
     test_inputs();
+    test_legacy();
     test_off_exact();
     test_engine_lanes();
     printf("\n%d failed\n", fails);

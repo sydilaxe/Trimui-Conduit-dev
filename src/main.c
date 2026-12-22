@@ -16,7 +16,7 @@
 #include "padnav.h"     /* lib/brickio: the controls every app shares (here: the pace of held buttons, L2 fine) */
 #include "namepop.h"    /* lib/brickio: the name pop-up (name a save, and the folder it goes in) */
 #include "samplefs.h"   /* lib/brickio: sample names, folders and listing, the same in every app */
-#include "route.h"      /* multichannel: brickio's channels to and from the engine's lanes */
+#include "route.h"      /* the routing page (lib/brickio uaroute): brickio's channels to and from the engine's lanes */
 #include "plat.h"       /* lib/brickio: the firmware (MustardOS or NextUI) and its board */
 
 #include <ctype.h>
@@ -222,6 +222,7 @@ static const char *const PKEY[P_COUNT] = {
 enum { ROW_IN_DEV = -1, ROW_OUT_DEV = -2, ROW_FOLDER = -3, ROW_DIAG = -4, ROW_TEMPO = -5, ROW_MIDI_DEV = -6,
        ROW_H_TONE = -7, ROW_H_DLY = -8, ROW_H_VERB = -9, ROW_H_TSC = -10, ROW_H_MSC = -11,   /* section headings */
        ROW_BUFFER = -12, ROW_LATENCY = -13,   /* brickio's buffer and its round-trip test */
+       ROW_ROUTING = -14,                     /* brickio's routing page: its preset */
        ROW_END = -100 };
 enum { PG_TRACK, PG_SEQ, PG_FX, PG_SYNC, PG_IO, PG_MIDI, PG_FILES, PG_N };
 static const char *const PAGE_NAME[PG_N] = { "TRACK", "SEQ", "EFFECTS", "SYNC", "IO", "MIDI", "FILES" };
@@ -236,7 +237,7 @@ static int PAGE_ROWS[PG_N][40] = {
       ROW_END },
     { P_CLOCK, P_REC_WAIT, P_BEATS, P_CLOCK_OFS, P_CLOCK_START, P_IN_DIV, P_CLOCK_OUT, P_START_OUT, P_OUT_DIV, ROW_TEMPO, ROW_MIDI_DEV, ROW_END },
     { ROW_IN_DEV, ROW_OUT_DEV, ROW_BUFFER, ROW_LATENCY, P_IN_GAIN, P_IN_CHAN, P_MONITOR, P_IN_VERB_SEND, P_IN_FX_SEND, P_IN_PRINT, P_MASTER, P_OUT_MONO, P_TRIGGER, P_THRESH, P_AUTOPLAY, P_SAVE_FMT, P_DUB_ALIGN, ROW_FOLDER, ROW_DIAG,
-      P_MC, P_MC_OUT, P_MC_IN, P_TRK_IN1, P_TRK_IN2, P_TRK_IN3, P_TRK_IN4, ROW_END },
+      ROW_ROUTING, ROW_END },
     { ROW_END },
     { ROW_END },
 };
@@ -250,7 +251,7 @@ enum { GT_WINDOW, GT_PITCH, GT_LEVEL, GT_SENDS, GT_TSC_PAT, GT_TSC_SHAPE, GT_MSC
        GT_CLOCK, GT_MIDI, GT_MIDI_OUT, GT_INPUT, GT_LIVE, GT_DEVS, GT_MULTI, GT_N };
 static const char *const GRID_TITLE[GT_N] = { "LOOP", "PITCH  DECAY", "LEVEL", "SENDS", "TRACK %d PATTERN",
     "TRACK %d SHAPE", "MIX PATTERN", "MIX SHAPE", "DRIVE  CRUSH  FILTER", "DELAY", "DELAY COLOUR", "REVERB", "REVERB TONE",
-    "BAR", "MIDI CLOCK IN", "MIDI CLOCK OUT", "INPUT  RECORDING", "LIVE FX  OUTPUT", "DEVICES", "MULTICHANNEL" };
+    "BAR", "MIDI CLOCK IN", "MIDI CLOCK OUT", "INPUT  RECORDING", "LIVE FX  OUTPUT", "DEVICES", "ROUTING" };
 static const int GRID[PG_N][48] = {
     [PG_TRACK] = { GCOL(GT_WINDOW), GPAIR, P_LOOP_START, P_LOOP_END, GPAIR, P_SYNC, P_REVERSE,
                    GCOL(GT_PITCH), GPAIR, P_PITCH, P_FINE, GPAIR, P_DECAY, P_DECAY_MODE,
@@ -272,7 +273,7 @@ static const int GRID[PG_N][48] = {
     [PG_IO] = { GCOL(GT_INPUT), GPAIR, P_IN_GAIN, P_MONITOR, P_IN_CHAN, GPAIR, P_TRIGGER, P_THRESH, GPAIR, P_AUTOPLAY, P_DUB_ALIGN,
                 GCOL(GT_LIVE), GPAIR, P_IN_FX_SEND, P_IN_VERB_SEND, GPAIR, P_IN_PRINT, P_MASTER, GPAIR, P_OUT_MONO, P_SAVE_FMT,
                 GCOL(GT_DEVS), ROW_IN_DEV, ROW_OUT_DEV, GPAIR, ROW_BUFFER, ROW_LATENCY, GPAIR, ROW_FOLDER, ROW_DIAG,
-                GCOL(GT_MULTI), GPAIR, P_MC, P_MC_OUT, P_MC_IN, GPAIR, P_TRK_IN1, P_TRK_IN2, GPAIR, P_TRK_IN3, P_TRK_IN4, ROW_END },
+                GCOL(GT_MULTI), ROW_ROUTING, ROW_END },
 };
 static int grid_on;
 static int grid_page(int pg) { return grid_on && GRID[pg][0] <= GCOL(0); }
@@ -509,8 +510,10 @@ static const int PERSIST[] = { P_MASTER, P_MONITOR, P_IN_GAIN, P_IN_CHAN, P_OUT_
                                P_VERB_DIFF, P_VERB_WIDTH, P_VERB_LOWCUT, P_VERB_HICUT,
                                P_IN_FX_SEND, P_IN_VERB_SEND, P_IN_PRINT,
                                P_MSC_DIV, P_MSC_AMOUNT, P_MSC_GATE, P_MSC_BARS, P_MSC_TRIG, P_MSC_HITS, P_MSC_STEPS, P_MSC_ROT,
-                               P_MSC_EVOLVE, P_MSC_ATTACK, P_MSC_FB,
-                               P_MC, P_MC_OUT, P_MC_IN, P_TRK_IN1, P_TRK_IN2, P_TRK_IN3, P_TRK_IN4 };
+                               P_MSC_EVOLVE, P_MSC_ATTACK, P_MSC_FB };
+/* the old multichannel settings: read from conduit.cfg (no longer written), into routing.txt once (route_load) */
+static const int LEGACY[] = { P_MC, P_MC_OUT, P_MC_IN, P_TRK_IN1, P_TRK_IN2, P_TRK_IN3, P_TRK_IN4 };
+static int legacy_seen;
 static const int PERSIST_T[] = { P_DECAY, P_DECAY_MODE, P_VOLUME, P_PAN, P_FX_SEND, P_VERB_SEND, P_SYNC,
                                   P_SC_DIV, P_SC_AMOUNT, P_SC_GATE, P_SC_BARS, P_SC_TRIG, P_SC_HITS, P_SC_STEPS, P_SC_ROT,
                                   P_SC_EVOLVE, P_SC_ATTACK };
@@ -560,6 +563,8 @@ static void load_cfg(void)
         } else {
             for (int i = 0; i < NPERSIST; i++)
                 if (!strcmp(k, PKEY[PERSIST[i]])) G.eng.p[PERSIST[i]] = clamp_param(PERSIST[i], (float)atof(v));
+            for (size_t i = 0; i < sizeof LEGACY / sizeof LEGACY[0]; i++)
+                if (!strcmp(k, PKEY[LEGACY[i]])) G.eng.p[LEGACY[i]] = clamp_param(LEGACY[i], (float)atof(v)), legacy_seen = 1;
             /* settings from the one-track versions apply to every track */
             for (int i = 0; i < NPERSIST_T; i++)
                 if (!strcmp(k, PKEY[PERSIST_T[i]]))
@@ -599,81 +604,68 @@ static pthread_mutex_t bio_mx = PTHREAD_MUTEX_INITIALIZER;
 static void aud_lock(void) { if (G.bio) pthread_mutex_lock(&bio_mx); else if (G.out_dev) SDL_LockAudioDevice(G.out_dev); }
 static void aud_unlock(void) { if (G.bio) pthread_mutex_unlock(&bio_mx); else if (G.out_dev) SDL_UnlockAudioDevice(G.out_dev); }
 
-/* Multichannel (route.h). The main thread builds the routing from the settings and the pop-up's pairs
- * (bio_route, each frame) and hands it over without tearing: two Routes, the one in use named by an
- * atomic index. The other is only written once the audio thread has taken the newest (rt_seen), so it
- * is never written while the audio thread may still be reading it */
-static Route rt_buf[2];
-static int rt_idx, rt_seen;              /* (__atomic: the index published, the one the audio thread took) */
-static RouteSettings rt_have;            /* what rt_buf[rt_idx] was built from (main thread) */
-static int rt_pending = 1;
+/* The routing (route.h, brickio's routing page). The main thread changes it (the page, the IO tab's ROUTING row,
+ * the pop-up's) and publishes it (route_box); the audio thread follows it with a 10 ms dip around a change and
+ * resolves it each call for the interface of the moment. The pop-up's pairs go over as two atomics */
+static int rt_in_pair, rt_out_pair;     /* (__atomic) UaStatus in_pair / out_pair */
+static int rt_live;                     /* (__atomic) what the audio thread routes, for the self-test: track 1's
+                                         * OUT, + 256 tracks out, + 512 the mix out, + 1024 per-track inputs */
+static char routing_path[600];
 
-static void bio_route(void)
+static void route_log(void)
 {
-    RouteSettings want;
-    UaStatus a; ua_status(&a);
-    route_settings(&want, G.eng.p, a.in_pair, a.out_pair);
-    if (memcmp(&want, &rt_have, sizeof want)) rt_pending = 1, rt_have = want;
-    if (!rt_pending) return;
-    int cur = __atomic_load_n(&rt_idx, __ATOMIC_ACQUIRE);
-    if (__atomic_load_n(&rt_seen, __ATOMIC_ACQUIRE) != cur) return;   /* the audio thread hasn't taken the last yet */
-    route_build(&rt_buf[!cur], &want);
-    __atomic_store_n(&rt_idx, !cur, __ATOMIC_RELEASE);
-    rt_pending = 0;
-    perf_log("AUDIO", "multichannel %s%s%s", want.mc ? "on: " : "off: the mix on the output pair, the shared input",
-             want.mc ? (want.out_layout == MC_OUT_STEREO_TRACKS ? "stereo tracks on 1-2 ... 7-8" : "the mix on 1-2, tracks 1-4 on 3-6") : "",
-             want.mc ? (want.in_mode == MC_IN_PER_TRACK ? ", each track its own input" : ", a shared input") : "");
+    Route r;
+    route_build(&r, &route_r, 8, 8, 0, 0);
+    char t[200]; int l = 0;
+    l += snprintf(t + l, sizeof t - (size_t)l, "routing %s:", uar_page_preset_name(&route_page));
+    for (int k = 0; k < CD_TRACKS && l < (int)sizeof t - 1; k++)
+        l += snprintf(t + l, sizeof t - (size_t)l, " T%d %s>%s", k + 1, uar_in_name(route_r.l[k].in), uar_out_name(route_r.l[k].out));
+    perf_log("AUDIO", "%s%s", t, r.need_trk && r.mix_base < 0 ? " (no mix: a track on the main pair)" : "");
 }
-
-/* the multichannel settings' rows: what's chosen, and whether this interface has it */
-static int mc_value(int id, char *o, size_t sz)
-{
-    if (id < P_MC || id > P_TRK_IN4) return 0;
-    int v = (int)(*pp(id) + 0.5f), in_ch = 2, out_ch = 2;
-    if (!G.bio) { snprintf(o, sz, "%s  (with brickio only: audio_path=sdl)", PD[id].labels[v]); return 1; }
-    UaStatus a; ua_status(&a);
-    in_ch = a.in_ch, out_ch = a.out_ch;
-    if (id == P_MC) snprintf(o, sz, "%s  (%s; in %d / out %d channels)", PD[id].labels[v],
-                             v ? "the layout below" : "1-2 the mix, as in stereo", in_ch, out_ch);
-    else if (id == P_MC_OUT) {
-        Route r; RouteSettings st;
-        route_settings(&st, G.eng.p, 0, 0); st.mc = 1;
-        route_build(&r, &st);
-        int fit = route_tracks_out(&r, out_ch);
-        if (fit < CD_TRACKS) snprintf(o, sz, "%s  (%d of the 4 tracks on this interface)", PD[id].labels[v], fit);
-        else snprintf(o, sz, "%s", PD[id].labels[v]);
-    } else if (id >= P_TRK_IN1) {
-        if (route_src_fits(v, in_ch)) snprintf(o, sz, "%s", PD[id].labels[v]);
-        else snprintf(o, sz, "%s  (not on this interface: silence)", PD[id].labels[v]);
-    } else snprintf(o, sz, "%s", PD[id].labels[v]);
-    return 1;
-}
-
-/* the audio pop-up's one row of Conduit's own (brickio 0.7.3): MULTICHANNEL as a one-press preset, OFF, MIX +
- * TRACKS or STEREO TRACKS: IO > Multichannel and Outputs together. The track inputs stay on the IO page */
-static void pop_mc_set(int on, int layout)
-{
-    G.eng.p[P_MC] = (float)on;
-    if (on) G.eng.p[P_MC_OUT] = (float)layout;
-}
-static void pop_off(void *ud) { (void)ud; pop_mc_set(0, 0); }
-static void pop_tracks(void *ud) { (void)ud; pop_mc_set(1, MC_OUT_MIX_TRACKS); }
-static void pop_stereo(void *ud) { (void)ud; pop_mc_set(1, MC_OUT_STEREO_TRACKS); }
-static int pop_which(void *ud)
+static void route_changed(void *ud)
 {
     (void)ud;
-    return G.eng.p[P_MC] < 0.5f ? 0 : G.eng.p[P_MC_OUT] > 0.5f ? 2 : 1;
+    uar_box_publish(&route_box, &route_r);
+    uar_save(&route_page, routing_path);
+    route_log();
 }
-static const UapPreset POP_MC[] = { { "OFF: THE MIX ON OUT CH", pop_off }, { "MIX + TRACKS", pop_tracks },
-                                    { "STEREO TRACKS", pop_stereo } };
-static const UapPresets pop_mc = { POP_MC, 3, pop_which, NULL };
-static void pop_mc_value(char *b, int n, void *ud)
+static void route_channels(UarChannels *c, void *ud)
 {
-    uap_preset_value(b, n, ud);
-    size_t l = strlen(b);
-    if (G.eng.p[P_MC] > 0.5f) snprintf(b + l, (size_t)n - l, "  (inputs: IO page)");
+    (void)ud;
+    if (!G.bio) { *c = (UarChannels){ 2, 2, 0, 0 }; return; }
+    UaStatus a; ua_status(&a);
+    *c = (UarChannels){ a.in_ch, a.out_ch, a.in_pair, a.out_pair };
 }
-static const UapRow POP_ROWS[] = { { "MULTICHANNEL", pop_mc_value, uap_preset_adjust, NULL, (void *)&pop_mc, 0 } };
+/* routing.txt beside conduit.cfg; without one, the old multichannel settings of conduit.cfg, once */
+static void route_load(void)
+{
+    const char *sl = strrchr(G.cfg_path, '/');
+    snprintf(routing_path, sizeof routing_path, "%.*srouting.txt", sl ? (int)(sl - G.cfg_path + 1) : 0, G.cfg_path);
+    route_page.changed = route_changed;
+    route_page.channels = route_channels;
+    route_default(&route_r);
+    if (!uar_load(&route_page, routing_path)) {
+        if (legacy_seen) route_legacy(&route_r, G.eng.p);
+        uar_page_fix(&route_page);
+        if (legacy_seen) {
+            uar_save(&route_page, routing_path);
+            perf_log("AUDIO", "routing: conduit.cfg's multichannel settings moved to %s", routing_path);
+        }
+    }
+    uar_box_publish(&route_box, &route_r);
+    route_log();
+}
+/* each frame: the pop-up's pairs, for the audio thread */
+static void bio_route(void)
+{
+    UaStatus a; ua_status(&a);
+    __atomic_store_n(&rt_in_pair, a.in_pair, __ATOMIC_RELAXED);
+    __atomic_store_n(&rt_out_pair, a.out_pair, __ATOMIC_RELAXED);
+}
+
+/* the audio pop-up's one row of Conduit's own: ROUTING, the routing page's preset (left / right step them, A opens
+ * the page) */
+static const UapRow POP_ROWS[] = { { "ROUTING", uar_row_value, uar_row_adjust, uar_row_press, &route_page, 0 } };
 
 #define BIO_MAXFR 4096   /* brickio's most frames a call */
 static float bio_mix[BIO_MAXFR * 2], bio_trk[BIO_MAXFR * 2 * CD_TRACKS], bio_lanes[BIO_MAXFR * CD_LANES];
@@ -686,11 +678,16 @@ static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, i
 {
     Engine *e = ud;
     static int had_input, last_frames;
-    int ri = __atomic_load_n(&rt_idx, __ATOMIC_ACQUIRE);
-    __atomic_store_n(&rt_seen, ri, __ATOMIC_RELEASE);
-    const Route *rt = &rt_buf[ri];
+    static UarFollow fol;
     if (frames > BIO_MAXFR) frames = BIO_MAXFR;   /* (never: brickio's own limit) */
     uint64_t t0 = perf_audio_begin(frames);
+    float g0, g1;
+    uar_follow(&fol, &route_box, frames, CD_SR, &g0, &g1);
+    Route route;
+    route_build(&route, &fol.cur, have_input ? in_ch : 0, out_ch, __atomic_load_n(&rt_in_pair, __ATOMIC_RELAXED),
+                __atomic_load_n(&rt_out_pair, __ATOMIC_RELAXED));
+    const Route *rt = &route;
+    __atomic_store_n(&rt_live, fol.cur.l[0].out | rt->need_trk << 8 | (rt->mix_base >= 0) << 9 | rt->per_track << 10, __ATOMIC_RELAXED);
     if (have_input) route_input(rt, in, in_ch, bio_lanes, frames);
     pthread_mutex_lock(&bio_mx);
     if (frames != last_frames) {
@@ -710,6 +707,11 @@ static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, i
     eng_render_mc(e, bio_mix, rt->need_trk ? bio_trk : NULL, frames);
     pthread_mutex_unlock(&bio_mx);
     route_output(rt, bio_mix, rt->need_trk ? bio_trk : NULL, out, out_ch, frames);
+    if (g0 != 1.f || g1 != 1.f)   /* a routing change: the 10 ms dip */
+        for (int i = 0; i < frames; i++) {
+            float g = g0 + (g1 - g0) * (float)i / (float)frames;
+            for (int c = 0; c < out_ch; c++) out[(size_t)i * (size_t)out_ch + c] *= g;
+        }
     perf_audio_output(bio_mix, frames);
     perf_audio_end(t0);
 }
@@ -1538,6 +1540,7 @@ static void press(int a)
         else if (row == ROW_IN_DEV) { if (G.bio) ua_cycle_device(1, dir); else cycle_device(1, dir); }
         else if (row == ROW_OUT_DEV) { if (G.bio) ua_cycle_device(0, dir); else cycle_device(0, dir); }
         else if (row == ROW_BUFFER && G.bio) ua_cycle_buffer(dir);
+        else if (row == ROW_ROUTING && G.bio) uar_row_adjust(dir, &route_page);
         else if (row == ROW_LATENCY && G.bio) { ua_latency_test(); toast(0, "Latency test: a cable from the output to the input"); }
         break;
     }
@@ -1608,6 +1611,17 @@ static int pop_take(int a)
     if (map[a]) uap_button(map[a] - 1);
     return 1;
 }
+/* brickio's routing page (from the pop-up's ROUTING row): while it's up the buttons are its own; MENU still
+ * opens the pop-up over it, START still starts and stops */
+static int page_take(int a)
+{
+    static const int map[A_N] = { [A_UP] = UAP_UP + 1, [A_DOWN] = UAP_DOWN + 1, [A_LEFT] = UAP_LEFT + 1,
+                                  [A_RIGHT] = UAP_RIGHT + 1, [A_A] = UAP_A + 1, [A_B] = UAP_B + 1, [A_X] = UAP_X + 1,
+                                  [A_Y] = UAP_Y + 1, [A_L1] = UAP_L1 + 1, [A_R1] = UAP_R1 + 1 };
+    if (!uar_page_is_open(&route_page) || a == A_START || a == A_MENU) return 0;
+    if (map[a]) uar_page_button(&route_page, map[a] - 1);
+    return 1;
+}
 
 /* brickio's padnav paces the d-pad's repeats, as in every app. Conduit's face buttons stay the looper's, so its
  * left / right (which change a setting) go in as padnav's X / B: they speed up the longer they're held, but not with
@@ -1662,6 +1676,10 @@ static void set_held(int a, int down)
         G.held[a] = 1; G.held_since[a] = SDL_GetTicks(); G.upd_ate[a] = 1;
         return;
     }
+    if (down && !G.held[a] && !uap_is_open() && uar_page_is_open(&route_page) && page_take(a)) { /* the routing page's */
+        G.held[a] = 1; G.held_since[a] = SDL_GetTicks(); G.upd_ate[a] = 1;
+        return;
+    }
     if (down && !G.held[a] && G.upd_open) { /* the prompt takes the press */
         G.held[a] = 1; G.held_since[a] = SDL_GetTicks(); G.upd_ate[a] = 1;
         update_input(a);
@@ -1684,7 +1702,7 @@ static void repeat_tick(void)
             if (G.held[a] && now >= G.next_rep[a]) { name_button(a); G.next_rep[a] = now + 110; }
         return;
     }
-    if (G.upd_open || uap_is_open()) return;
+    if (G.upd_open || uap_is_open() || uar_page_is_open(&route_page)) return;
     /* hold B for a second: stop and erase the selected track (no new recording) */
     if (G.held[A_B] && !G.held[A_SEL] && !G.b_erased && (grid_on ? !G.pop : G.page != PG_FILES && G.page != PG_MIDI)
         && now - G.held_since[A_B] >= 1000) {
@@ -2292,12 +2310,10 @@ static int sc_view(int id, float *tp)
     return -1;
 }
 
-static int mc_value(int id, char *o, size_t sz);
 static void value_str(int id, char *o, size_t sz)
 {
     float stp[P_TRACK_N]; int sid = sc_view(id, stp);
     const ParamDesc *d = &PD[id]; float v = *pp(id);
-    if (mc_value(id, o, sz)) return;
     switch (d->kind) {
     case K_ENUM: snprintf(o, sz, "%s", d->labels[(int)v]); break;
     case K_PCT:
@@ -2668,7 +2684,7 @@ static void draw_lane(int k)
 static const char *row_label(int id)
 {
     return id >= 0 ? PD[id].name : id == ROW_IN_DEV ? "Input device" : id == ROW_OUT_DEV ? "Output device"
-         : id == ROW_BUFFER ? "Buffer" : id == ROW_LATENCY ? "Latency test"
+         : id == ROW_BUFFER ? "Buffer" : id == ROW_LATENCY ? "Latency test" : id == ROW_ROUTING ? "Routing"
          : id == ROW_FOLDER ? "Save folder" : id == ROW_TEMPO ? "Tempo" : id == ROW_MIDI_DEV ? "MIDI in" : "Diagnostics";
 }
 
@@ -2691,6 +2707,15 @@ static void row_info(int id, char *v, size_t sz, int maxch)
         if (id == ROW_BUFFER) snprintf(t, sizeof t, "%s%d (~%.0f ms)", a.buffer_auto ? "Auto " : "", a.buffer, a.latency_ms);
         else if (lt == 2) snprintf(t, sizeof t, "%.1f ms", ms);
         else snprintf(t, sizeof t, "%s", lt == 1 ? "listening..." : lt == -1 ? "no return" : "< > runs it");
+        fit(v, sz, t, maxch);
+    }
+    else if (id == ROW_ROUTING) {   /* the preset; the page itself from the audio pop-up (A is the looper's here) */
+        if (!G.bio) { fit(v, sz, "SDL path: n/a", maxch); return; }
+        Route r; UarChannels c; route_channels(&c, NULL);
+        route_build(&r, &route_r, c.in_ch, c.out_ch, c.in_pair, c.out_pair);
+        char t[160];
+        snprintf(t, sizeof t, "%s%s  (the page: hold MENU, ROUTING, A)", uar_page_preset_name(&route_page),
+                 r.need_trk && r.mix_base < 0 ? ", no mix" : "");
         fit(v, sz, t, maxch);
     }
     else if (id == ROW_FOLDER) fit(v, sz, G.rec_dir, maxch);
@@ -2734,7 +2759,6 @@ static void grid_name(int id, char *o, size_t sz)
         { P_CLOCK_START, "Start in" }, { P_CLOCK_OUT, "Clock out" }, { P_START_OUT, "Start out" },
         { P_IN_DIV, "Ratio" }, { P_OUT_DIV, "Ratio" }, { P_REC_WAIT, "Rec waits" }, { P_SC_ROT, "Rotate" }, { P_SYNC, "Length" },
         { P_FX_SEND, "FX" }, { P_VERB_SEND, "Reverb" },
-        { P_MC, "Multi" }, { P_TRK_IN1, "Track 1" }, { P_TRK_IN2, "Track 2" }, { P_TRK_IN3, "Track 3" }, { P_TRK_IN4, "Track 4" },
         { P_SC_MODE, "Mode" }, { P_MSC_MODE, "Mode" }, { P_SC_DIV, "Slice" }, { P_MSC_DIV, "Slice" },
         { P_SC_TRIG, "Picks" }, { P_MSC_TRIG, "Picks" }, { P_SC_BARS, "Length" }, { P_MSC_BARS, "Length" },
         { P_SC_VAR, "Var" }, { P_MSC_VAR, "Var" }, { P_MSC_FB, "Fdbk" },
@@ -2760,9 +2784,6 @@ static int grid_off(int id)
     if (id == P_MSC_FB || id == P_MSC_FREEZE) return G.eng.p[P_MSC_MODE] < 0.5f;
     if (id == P_CLOCK_START || id == P_IN_DIV) return G.eng.p[P_CLOCK] < 0.5f;     /* no clock followed */
     if (id == P_START_OUT || id == P_OUT_DIV) return G.eng.p[P_CLOCK_OUT] < 0.5f;  /* none sent */
-    if (id == P_MC) return !G.bio;                                                  /* brickio only */
-    if (id == P_MC_OUT || id == P_MC_IN) return !G.bio || G.eng.p[P_MC] < 0.5f;
-    if (id >= P_TRK_IN1 && id <= P_TRK_IN4) return !G.bio || G.eng.p[P_MC] < 0.5f || G.eng.p[P_MC_IN] < 0.5f;
     return 0;
 }
 
@@ -2781,9 +2802,6 @@ static const char *const *grid_segs(int id, int *n)
     case P_SAVE_FMT: { static const char *const c[] = { "16-bit", "32 float" }; *n = 2; return c; }
     case P_IN_CHAN: { static const char *const c[] = { "Stereo", "Mono", "Left", "Right" }; *n = 4; return c; }
     case P_OUT_MONO: { static const char *const c[] = { "Stereo", "Mono" }; *n = 2; return c; }
-    case P_MC: *n = 2; return L_ONOFF;
-    case P_MC_OUT: { static const char *const c[] = { "Mix+trk", "Stereo" }; *n = 2; return c; }
-    case P_MC_IN: { static const char *const c[] = { "Shared", "Per track" }; *n = 2; return c; }
     case P_DECAY_MODE: *n = 2; return dec;
     case P_SYNC: *n = 2; return len;
     case P_SC_TRIG: case P_MSC_TRIG: *n = 2; return trig;
@@ -2801,12 +2819,6 @@ static void grid_value(int id, char *o, size_t sz)
     if (id == P_DLY_WOW_RATE) { snprintf(o, sz, "%.1fHz", *pp(id)); return; }
     if (id == P_SC_DIV || id == P_MSC_DIV) { snprintf(o, sz, "%s", L_SCDIV_SHORT[(int)*pp(id)]); return; }
     if (id == P_DLY_SYNC) { snprintf(o, sz, "%s", (int)*pp(id) ? L_DSYNC[(int)*pp(id)] : "Free"); char *b = strstr(o, " bar"); if (b) *b = 0; return; }
-    if (id >= P_TRK_IN1 && id <= P_TRK_IN4) {   /* "5-6", or "5-6 n/a" where the interface hasn't them */
-        int src = (int)(*pp(id) + 0.5f), in_ch = 2;
-        if (G.bio) { UaStatus a; ua_status(&a); in_ch = a.in_ch; }
-        snprintf(o, sz, "%s%s", route_src_name(src), route_src_fits(src, in_ch) ? "" : " n/a");
-        return;
-    }
     char v[300]; value_str(id, v, sizeof v);
     if (v[0] == '(') { snprintf(o, sz, "-"); return; }
     char *c = strstr(v, "  "); if (c) *c = 0;
@@ -2935,7 +2947,7 @@ static void grid_cell(int x, int y, int w, int h, int id, int on)
     }
     if (id < 0) {
         /* a device, folder or what's going on: words, not a control */
-        int sel = id == ROW_IN_DEV || id == ROW_OUT_DEV || (G.bio && (id == ROW_BUFFER || id == ROW_LATENCY));
+        int sel = id == ROW_IN_DEV || id == ROW_OUT_DEV || (G.bio && (id == ROW_BUFFER || id == ROW_LATENCY || id == ROW_ROUTING));
         char v[300]; int maxch = (int)((w - 28) / (FONT_CW * 0.62f));
         row_info(id, v, sizeof v, maxch);
         if ((int)strlen(v) > maxch) { char t[300]; fit(t, sizeof t, v, maxch); snprintf(v, sizeof v, "%s", t); }
@@ -3369,6 +3381,12 @@ static void draw(void)
         text(16, 736 + (small ? 3 : 0), C_DIM, small ? 0.75f : grid_on && !shown ? 0.8f : 0.9f, hint);
     }
 
+    if (uar_page_is_open(&route_page)) {
+        static const UapDraw rd = { pop_fill, pop_text, FONT_CW, FONT_CH + 6, 0, C_PANEL, C_PANEL2, C_ACCENT, C_TEXT, C_DIM,
+                                    C_PANEL2, C_PLAY, C_REC, NULL };
+        fill(0, 0, SW, SH, 0x000000, 150);
+        uar_page_draw(&route_page, &rd, 40, 40, SW - 80, SH - 80);
+    }
     if (uap_is_open()) {
         static const UapDraw pd = { pop_fill, pop_text, FONT_CW, FONT_CH + 6, 0, C_PANEL, C_PANEL2, C_ACCENT, C_TEXT, C_DIM,
                                     C_PANEL2, C_PLAY, C_REC, NULL };
@@ -3709,30 +3727,40 @@ static int selftest(const char *shot_dir)
         set_held(A_B, 1); set_held(A_B, 0);
         CHECK(!uap_is_open() && G.running, "B closes the pop-up");
     }
-    if (G.bio) { /* IO > MULTICHANNEL: on (the mix still on 1-2), then off again, each handed to the audio thread */
+    if (G.bio) { /* IO > ROUTING: the presets, each handed to the audio thread; the page from the pop-up's ROUTING row */
         int row = 0;
-        while (PAGE_ROWS[PG_IO][row] != ROW_END && PAGE_ROWS[PG_IO][row] != P_MC) row++;
-        CHECK(PAGE_ROWS[PG_IO][row] == P_MC, "the Multichannel row on the IO tab");
+        while (PAGE_ROWS[PG_IO][row] != ROW_END && PAGE_ROWS[PG_IO][row] != ROW_ROUTING) row++;
+        CHECK(PAGE_ROWS[PG_IO][row] == ROW_ROUTING, "the Routing row on the IO tab");
         G.page = PG_IO; G.sel_row[PG_IO] = row; WAITMS(50);
         press(A_RIGHT); WAITMS(400);
-        const Route *r = &rt_buf[__atomic_load_n(&rt_idx, __ATOMIC_ACQUIRE)];
-        CHECK(e->p[P_MC] > 0.5f && r->need_trk && r->mix_base == 0 && __atomic_load_n(&rt_seen, __ATOMIC_ACQUIRE) == __atomic_load_n(&rt_idx, __ATOMIC_ACQUIRE),
-              "Multichannel on: the audio thread took the new routing (the mix on 1-2, the tracks on 3-6)");
-        CHECK(e->out_peak > 0.01f, "the mix still sounds on a stereo device with multichannel on");
+        int live = __atomic_load_n(&rt_live, __ATOMIC_RELAXED);
+        CHECK(uar_page_which(&route_page) == ROUTE_MIX_TRACKS && (live & 0xff) == UAR_OUT_CH + 2 && (live & 0x200),
+              "Routing MIX + TRACKS: the audio thread took it (track 1 on 3, the mix still on 1-2)");
+        CHECK(e->out_peak > 0.01f, "the mix still sounds on a stereo device with MIX + TRACKS");
         SHOT("shot_multi");
-        press(A_LEFT); WAITMS(400);
-        r = &rt_buf[__atomic_load_n(&rt_idx, __ATOMIC_ACQUIRE)];
-        CHECK(e->p[P_MC] < 0.5f && !r->need_trk && !r->per_track, "Multichannel off again: the mix on the output pair, as in stereo");
-        /* the pop-up's MULTICHANNEL row: a preset, OFF -> MIX + TRACKS -> STEREO TRACKS -> OFF */
+        press(A_RIGHT); WAITMS(400);
+        live = __atomic_load_n(&rt_live, __ATOMIC_RELAXED);
+        CHECK(uar_page_which(&route_page) == ROUTE_STEREO_TRACKS && (live & 0xff) == UAR_OUT_PAIR && (live & 0x100) && !(live & 0x200),
+              "... STEREO TRACKS: track 1 on 1-2, the mix gives way");
+        press(A_LEFT); press(A_LEFT); WAITMS(400);
+        live = __atomic_load_n(&rt_live, __ATOMIC_RELAXED);
+        CHECK(uar_page_which(&route_page) == ROUTE_MIX_ONLY && (live & 0xff) == UAR_OUT_MAIN && (live & 0x200) && !(live & 0x100),
+              "... MIX ONLY again: the mix on the output pair, as in stereo");
+        FILE *rf = fopen(routing_path, "r");
+        char rl[96] = "";
+        if (rf) { if (!fgets(rl, sizeof rl, rf)) rl[0] = 0; fclose(rf); }
+        CHECK(!strncmp(rl, "TRACK 1=in:main out:main", 24), "routing.txt saved beside conduit.cfg");
+        /* the pop-up's ROUTING row: A opens the page over the app; it takes the buttons; B closes it */
+        uap_open(1);
         char pv[96];
-        POP_ROWS[0].adjust(+1, POP_ROWS[0].ud);
-        CHECK(e->p[P_MC] > 0.5f && e->p[P_MC_OUT] < 0.5f, "the pop-up's MULTICHANNEL: MIX + TRACKS");
-        POP_ROWS[0].adjust(+1, POP_ROWS[0].ud);
         POP_ROWS[0].value(pv, sizeof pv, POP_ROWS[0].ud);
-        CHECK(e->p[P_MC_OUT] > 0.5f && !strcmp(pv, "STEREO TRACKS  (inputs: IO page)"), "... STEREO TRACKS");
-        POP_ROWS[0].adjust(+1, POP_ROWS[0].ud);
-        CHECK(e->p[P_MC] < 0.5f, "... and OFF again");
-        e->p[P_MC_OUT] = 0; WAITMS(100);
+        CHECK(!strncmp(pv, "MIX ONLY", 8), "the pop-up's ROUTING row shows the preset");
+        POP_ROWS[0].press(POP_ROWS[0].ud); WAITMS(50);
+        CHECK(!uap_is_open() && uar_page_is_open(&route_page), "... A there opens the routing page");
+        SHOT("shot_routing");
+        int was = G.eng.trk[G.sel].rec_state;
+        set_held(A_B, 1); set_held(A_B, 0); WAITMS(50);
+        CHECK(!uar_page_is_open(&route_page) && G.eng.trk[G.sel].rec_state == was && G.running, "B closes the page (the looper doesn't take it)");
     }
     fprintf(stderr, "SELFTEST PASS (driver %s, xruns in %u)\n", SDL_GetCurrentAudioDriver(), (unsigned)e->overruns);
     return 0;
@@ -3775,6 +3803,7 @@ int main(int argc, char **argv)
     for (int k = 0; k < CD_TRACKS; k++) { G.send_mem[k] = 1.f; G.verb_mem[k] = 0.5f; }
     G.sel_row[PG_FX] = 1;   /* the first setting, under its heading */
     load_cfg();
+    route_load();
     /* the audio path: brickio unless conduit.cfg says audio_path=sdl (CONDUIT_AUDIO_PATH=sdl|brickio overrides) */
     { const char *ap = getenv("CONDUIT_AUDIO_PATH");
       if (ap && *ap) G.audio_sdl = !strcmp(ap, "sdl");
@@ -3828,7 +3857,7 @@ int main(int argc, char **argv)
         static char audio_txt[512];
         const char *at = getenv("CONDUIT_AUDIO_TXT");
         snprintf(audio_txt, sizeof audio_txt, "%s", at && *at ? at : "audio.txt");
-        /* every channel to Conduit (process_mc): it routes them itself (route.c); multichannel off,
+        /* every channel to Conduit (process_mc): it routes them itself (route.c, the routing page); MIX ONLY,
          * the mix on the pop-up's output pair and the input from its input pair, as before */
         bio_route();
         UaConfig ac = { .app = "CONDUIT", .speaker_guard = 0, .process = NULL, .process_mc = bio_process_mc, .ud = &G.eng,

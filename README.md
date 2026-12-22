@@ -28,11 +28,10 @@ built for **MustardOS (muOS)**, without Python or extra libraries.
   [Troubleshooting](#troubleshooting)).
   **IO → Channels** takes the input as stereo, summed to mono, or from one
   side only; **IO → Output** plays the mix in stereo or mono.
-- **Multichannel** (brickio 0.7.2, off by default): on an interface with more channels (an
-  MCHStreamer's 8 / 8, a MixPre), each track can have its own output and its own input. **IO →
-  MULTICHANNEL**: *Mix + tracks* (1-2 the mix, 3-6 tracks 1-4, mono) or *Stereo tracks* (tracks
-  1-4 on 1-2, 3-4, 5-6, 7-8, no mix); and the tracks' input *Shared* or *Per track* (a mono
-  channel 1-8 or a pair each). Off, it is stereo as before. See [Multichannel](#multichannel).
+- **Routing** (brickio's routing page, the same in every TrimUI app): on an interface with more channels (an
+  MCHStreamer's 8 / 8, a MixPre), each track can have its own output and its own input. Presets *MIX ONLY*
+  (stereo, as before; the default), *MIX + TRACKS* (1-2 the mix, 3-6 tracks 1-4, mono) and *STEREO TRACKS*
+  (tracks 1-4 on 1-2, 3-4, 5-6, 7-8, no mix), or each track's IN and OUT on the page. See [Routing](#routing).
 - **Scatter and SEQ:** cut a track's loop into slices on the beat (from a
   bar to a 64th, with triplets and dotted values) and play them in a pattern: a Euclidean rhythm (or
   chance) picks steps to shuffle, stutter, reverse, chop or turn into
@@ -673,9 +672,10 @@ OUT CH / IN CH (the pair of a multichannel interface), BUFFER (AUTO or 32-2048 f
 running now**, AUTO's after it grew, as that interface's own, so the next start begins with one that works),
 LATENCY (the round trip, with a cable from the output to the input), AUDIO MODE (full speed, interrupts off the
 audio cores: OFF at once, ON from the next start) and DRIVER (brickio's newer USB audio driver or the kernel's
-own, from the next start); then, under CONDUIT, **MULTICHANNEL**: one press for IO > Multi and Outputs together,
+own, from the next start); then, under CONDUIT, **ROUTING**: left / right step its presets, A opens the routing
+page (see [Routing](#routing)),
 left / right stepping OFF, MIX + TRACKS and STEREO TRACKS (the track inputs stay on the IO tab); below them what
-runs. Every choice is kept in `audio.txt` for the next time (MULTICHANNEL in `conduit.cfg`, as on the IO tab);
+runs. Every choice is kept in `audio.txt` for the next time (ROUTING in `routing.txt`);
 `CONDUIT_TUNE`, `CONDUIT_DRIVER` and `CONDUIT_BUFFER` in `launch.sh` still win. The IO tab keeps its own
 device rows.
 
@@ -717,30 +717,35 @@ sending. Brickio 0.7.2 also knows good buffer settings for the MCHStreamer ADAT,
 OP-Z, keeps interfaces whose USB packets are shorter than 1 ms on the Brick's own driver, and its newer
 driver (`snd-usb-audio-bk.ko`) no longer fails with "open: Invalid argument" on high-speed interfaces.
 
-### Multichannel
+### Routing
 
-Off by default, kept in `conduit.cfg` (`multichannel=`, `mc_outputs=`, `mc_track_inputs=`,
-`t1_input=` ... `t4_input=`), and only with brickio (not with `audio_path=sdl`). Everything runs at 48 kHz.
-On the **IO** tab, under **MULTICHANNEL**:
+Brickio's routing page, the same page as in TrimFX, Hi5, RadioScan and Columbia Street: hold **MENU** for the
+audio pop-up, choose **ROUTING** and press **A** (left / right on that row, or on **IO → Routing**, step the
+presets without opening it). On the page, up / down choose a row, left / right change it, A steps it on, B
+closes it; MENU still opens the pop-up over it and START still starts and stops. It is kept in `routing.txt`
+beside `conduit.cfg` (one line a track, `TRACK 2=in:3-4 out:5-6`); the old multichannel settings of
+`conduit.cfg` (`multichannel=`, `mc_outputs=`, `mc_track_inputs=`, `t1_input=` ...) are read into it once.
+Only with brickio (not with `audio_path=sdl`). Everything runs at 48 kHz.
 
 | Row | Choices |
 | --- | --- |
-| **Multi** | *Off*: channels 1-2 carry the mix, and the input is the pair chosen in the pop-up (IN CH / OUT CH), exactly as in stereo. *On*: the layout below. The footer shows the channels the interface has, in and out. |
-| **Outputs** | *Mix + tracks*: 1-2 the mix (everything, as heard), 3-6 tracks 1-4, each in mono. *Stereo tracks*: tracks 1-4 on 1-2, 3-4, 5-6, 7-8, and no mix. |
-| **Track inputs** | *Shared*: every track records from 1-2 (or the pair chosen in the pop-up). *Per track*: each track records from its own input, below. |
-| **Track 1-4** | Each track's own input with *Per track*: a mono channel (1-8, on both sides of the track) or a pair (1-2, 3-4, 5-6, 7-8). By default 1-2, 3-4, 5-6, 7-8. |
+| **Preset** | *MIX ONLY*: every track only in the mix, on the pop-up's OUT CH, and the input from its IN CH, exactly as in stereo. *MIX + TRACKS*: 1-2 the mix (everything, as heard), 3-6 tracks 1-4, each in mono. *STEREO TRACKS*: tracks 1-4 on 1-2, 3-4, 5-6, 7-8, and no mix. The presets leave the inputs as they are. |
+| **Track 1-4 IN** | *MAIN IN* (the pop-up's IN CH, shared), or the track's own input: a pair (1-2 ... 7-8) or one channel (1 ... 8, on both sides of the track). |
+| **Track 1-4 MONO** | On a one-channel input: *STEREO OUT*, or *MONO OUT* (the track's own output summed to mono). |
+| **Track 1-4 OUT** | *MAIN OUT* (in the mix only), or an output of its own as well: a pair, or one channel ((L + R) / 2). |
 
+- **A track is always in the mix too**; its own output is a copy. Where a track's own output takes up the main
+  pair (the pop-up's OUT CH: *STEREO TRACKS* puts track 1 on 1-2), the mix isn't sent at all.
 - **A track's output** is the track after its volume, pan, mute and fades, before the FX and reverb sends take
   their part (as the stems a mixdown saves), times **Master**, and rounded off as the mix is. The master FX,
   the reverb, the master scatter and the monitored input are on the mix only.
-- **Fewer channels than the layout:** a track whose output channels the interface hasn't is left out (with
-  *Mix + tracks* it is in the mix all the same; with *Stereo tracks* there is no mix, so on a stereo interface
-  only track 1 is heard); the **Outputs** row says how many of the 4 tracks fit. A track input the interface
-  hasn't records silence, and its row says **n/a** ("not on this interface"). The channels are read again when
-  an interface is plugged in or swapped.
-- **Per track** records each track's input dry, with **Input gain**; **Channels** and **Record live input**
-  apply to the shared input. **Rec trigger: Level** listens to the track's own input. What's monitored
-  (**Input monitor**) is the shared input.
+- **Fewer channels than the routing:** an output the interface hasn't goes into the mix only (the page says NOT
+  HERE: INTO MAIN; with *STEREO TRACKS* on a stereo interface only track 1 is heard); a pair with only its first
+  channel there is that channel, mono. An input the interface hasn't records silence (NOT ON THIS INTERFACE).
+  The channels are read again when an interface is plugged in or swapped. A change dips the sound for 10 ms.
+- **A track with its own input** records it dry, with **Input gain**; **Channels** and **Record live input**
+  apply to the shared input (MAIN IN). **Rec trigger: Level** listens to the track's own input. What's
+  monitored (**Input monitor**) is the shared input.
 
 ## Build
 
@@ -790,7 +795,7 @@ src/main.c          UI, input (buttons, sticks, MIDI map), devices, save/load, s
 src/applog.c        the log (log.txt): timestamps, stderr, STAT / HW / INPUT, the monitor thread, crashes
 src/update.c, net.c self-update: GitHub's latest release, the download and unzip; HTTPS (Mbed TLS)
 src/dsp.c           engine: input FIFO, four tracks, sync transport (MIDI clock, the USB link), overdub/undo, FX, mixdown
-src/route.c         multichannel: brickio's channels into the engine's lanes, the mix and tracks out to the channels
+src/route.c         routing (brickio's routing page): brickio's channels into the engine's lanes, the mix and tracks out
 src/midi.c          USB MIDI in and clock out: raw ALSA devices, parser, reader thread; the USB link's leader side
 src/link.c          the clock link between Bricks: the bottom port as a USB gadget (configfs, FunctionFS), finding followers
 src/verb.c          the reverb send: tone, pre-delay, the Bloom, width, level
