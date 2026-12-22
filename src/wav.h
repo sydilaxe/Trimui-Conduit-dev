@@ -8,6 +8,7 @@ int wav_write(const char *path, const float *st, int frames, int rate, int bits)
  * wav_close(w, 0) throws the file away. Returns 0 when the file is complete. */
 typedef struct WavOut WavOut;
 WavOut *wav_open(const char *path, int rate, int bits);
+void wav_raw(WavOut *w);   /* 32-bit float past full scale too, as a loop's layers may be (not limited to +-1) */
 int wav_append(WavOut *w, const float *st, int frames);
 int wav_close(WavOut *w, int keep);
 

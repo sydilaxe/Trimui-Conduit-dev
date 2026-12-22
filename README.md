@@ -42,7 +42,18 @@ built for **MustardOS (muOS)**, without Python or extra libraries.
   reverb and the FX as you play, to hear them live, and choose whether takes
   record it dry or with the effects printed in.
 - **Four tracks:** each up to 120 s, with its own length, volume, pan, mute,
-  FX send, reverb send, pitch, window, overdub, decay and 16 levels of undo.
+  FX send, reverb send, EQ and filter, pitch, window, overdub, decay and 16 levels
+  of undo and redo. Double a loop's length to overdub over the longer one, copy a
+  track or swap two.
+- **Sessions:** keep the four loops, the mix, the effects and the scenes and open them
+  again later. An **autosave** keeps what you're playing as you go, so a flat battery
+  costs you seconds, not the set.
+- **Capture:** the input is always being kept. Played something good and weren't
+  recording? START + A makes the last bars a loop.
+- **Scenes:** four snapshots of the mix (volumes, mutes, EQ, scatter, effects), brought in
+  on the bar.
+- **Metronome, count-in and a set tempo**, tapped or dialled in, when the first loop
+  shouldn't set the bar.
 - **Sync:** the first loop sets the bar, or follow **MIDI clock** from a USB
   MIDI device (Start, Stop, Continue, tempo changes), or another Brick over a
   **USB link** (a hub, no MIDI interface needed). Leading, Conduit sends MIDI
@@ -59,12 +70,13 @@ built for **MustardOS (muOS)**, without Python or extra libraries.
 - **X/Y mix:** SELECT + → turns the sticks into a vector mixer for the four
   tracks, one in each corner of a pad: glide between them with the left
   stick, throw the mix with the right one.
-- **Looper:** pitch ±24 semitones plus fine tune (tape-style varispeed),
+- **Looper:** pitch ±24 semitones plus fine tune (tape-style varispeed, or
+  **time-stretch**: the pitch changes and the loop stays in time),
   reverse, overdub (in time, unlimited layers), adjustable loop decay (while
   overdubbing or always), and click-free seams, jumps, starts and stops.
 - **Master FX:** drive → sample-rate reducer → bit crusher → resonant SVF
   (LP/HP/BP) → delay (free ms or synced to 1/16 … 1 bar, ping-pong, tone,
-  low-cut, wow and saturation on the repeats). Each track's **FX send** decides how much of it goes through:
+  low-cut, wow and saturation on the repeats), and a **glue compressor** on the mix. Each track's **FX send** decides how much of it goes through:
   all (the default), none (dry) or a blend.
 - **Bloom reverb:** a separate send to the Alesis MidiVerb II's *Bloom*
   programs (45 and 49), emulated exactly, or adjustable (time, size,
@@ -84,21 +96,31 @@ The main screen is the four track lanes and nothing else. There are two screens:
 screen** (the four waveforms) and the **SEQ screen** (each track's scatter steps, with the mix's
 under them); **L1 / R1** switch between them. Every setting is in a **pop-up** over the lanes:
 **tap SELECT** to bring it up (on the SEQ screen, the scatter settings; otherwise the pop-up you
-used last), **L1 / R1** to go to the next one (TRACK · SEQ · EFFECTS · SYNC · IO · MIDI ·
-SAVE/FILES), and **B** or another SELECT tap to put it away. The sound carries on underneath.
-SAVE/FILES saves the mix and every track, or the selected track, and loads or deletes recordings.
+used last), **L1 / R1** to go to the next one (TRACK · SEQ · EFFECTS · MIX · SYNC · IO ·
+MIDI · FILES), and **B** or another SELECT tap to put it away. The sound carries on underneath.
+A page with more than fits at a readable size goes on to a second screen: keep pressing ↓ (the
+line along the bottom says what's there).
+FILES saves the mix and every track, the selected track or the session, and opens, loads or deletes them.
 (`CONDUIT_GRID=0` still gives the old layout of lists and tabs.)
 
 Everything acts on the **selected track** (highlighted; ↑ / ↓ on either screen, or hold START and press ↑ / ↓ while a pop-up is up).
 
 | Button | Action |
 |---|---|
-| A | Record / stop (synced: starts on the next bar, stops on a bar). SAVE/FILES: save, or load into the track. MIDI: learn |
+| A | Record / stop (synced: starts on the next bar, stops on a bar). FILES: save, open, or load into the track. MIDI: learn |
 | B | Play / stop the track. **Hold for 1 s:** stop and erase it (nothing new is recorded). In a pop-up: close it (MIDI: cancel learning first) |
 | X | Overdub on / off: play over the loop while it keeps going; what you play is added to it |
 | Y | Reverse. FILES: delete (press twice). MIDI: unmap |
 | START (tap) | Play / stop all tracks (synced tracks come back in time with the bar) |
 | START + ↑ / ↓ | Track above / below (hold START, tap the d-pad; in a pop-up the d-pad on its own moves through the settings) |
+| START + ← / → | Swap the track with the one above / below (takes, settings and undo steps) |
+| START + A | [Capture](#capture): what you just played becomes a loop |
+| START + X | Make the loop twice as long (it repeats; overdub over the longer one) |
+| START + Y | Copy: once picks the track up; on another track it puts the copy there (again on the same one: put away) |
+| START + B | Redo what SELECT + B undid |
+| START + L1 / R1 | Previous / next [scene](#scenes) |
+| START + R2 | Keep the mix as the next empty scene |
+| START + L2 | Tap the tempo (four taps or more) |
 | L2 / R2 | Held, in a pop-up: fine / coarse for ←→ (`CONDUIT_GRID=0`: a tap picks the previous / next track) |
 | SELECT (tap) | Settings pop-up up / down |
 | D-pad ↑↓ | Main screen: track above / below. In a pop-up: select setting, down a column, then on to the top of the next |
@@ -106,7 +128,7 @@ Everything acts on the **selected track** (highlighted; ↑ / ↓ on either scre
 | L1 / R1 | Main screen: loop screen ↔ SEQ screen. In a pop-up: the previous / next pop-up |
 | SELECT + A | Save the selected track's window (raw), then name it (below) |
 | SELECT + Y | Resample: print the mix (with FX) into the selected track; the tracks in it are muted |
-| SELECT + B | Undo on the selected track: the last overdub, then the one before (up to 16), or an erase |
+| SELECT + B | Undo on the selected track: the last overdub, then the one before (up to 16), an erase, or a doubled, copied or captured take |
 | SELECT + X | Erase the selected track (press twice) |
 | SELECT + L2 | Mute / unmute the selected track |
 | SELECT + START | Save the mix + every track, then name them and pick the folder ([Saving](#saving)) |
@@ -157,6 +179,18 @@ starts on the next bar line (**SYNC → Rec waits**; Off starts at
 once), press A again and it carries on to the end of the bar it's in. Pressed
 just after a bar line (up to 1/16 bar late), it ends on the bar just gone.
 Erase every synced track and the next one sets a new bar.
+
+**A set tempo:** SYNC → *TEMPO CLICK* → **Bar** on *Set* takes the bar from **BPM** (START + L2
+taps it in) and *Beats per bar* instead, so every loop, the first one too, is whole bars of it.
+Switched on with loops there, it starts at their tempo. A MIDI clock being followed comes first.
+**Click** is the metronome: *Rec* only around a take, *On* always; it is in the mix output only, never
+in a take or a saved file. **Count-in** counts one or two bars before a synced take: from bar 1 when nothing
+is playing, over the next bars when something is.
+
+**Pitch by** (TRACK → *PITCH DECAY*): *Tape* (the default) changes pitch and speed together, and a
+tempo change moves the pitch. *Stretch* keeps a synced loop on the bar at any pitch, and at its own
+pitch at any tempo. It suits chords, bass and voices; drums stretched a long way soften. It is per track,
+and leaves a track alone when its pitch and speed agree.
 
 With **Sync to: MIDI clock**, the bar is **Beats per bar** beats of the
 clock coming in over USB. Takes armed before the clock starts begin on bar 1
@@ -253,7 +287,7 @@ into the next, ←→ change the selected one. A setting that does nothing as
 things are set (Amount when the steps are Euclidean, the delay's Time when
 it's synced) is greyed out. Names and values are short in the cells (*Fdbk*,
 *1/8T*, *L60*); the footer shows the selected setting in full. The IN / OUT
-meters are the LED ladders at the top right. MIDI and SAVE/FILES are
+meters are the LED ladders at the top right. MIDI and FILES are
 lists that scroll. (`CONDUIT_GRID=0` brings back the old one-row-per-setting
 lists.)
 
@@ -267,6 +301,31 @@ The **EFFECTS** tab holds everything after the tracks, in five columns:
   *Saturation* (repeats that get grittier as they go round).
 - **Reverb** is fed by each track's **Reverb send**, a send of its own (see
   below).
+
+**EQ and filter:** each track has its own (TRACK, second screen): *Low* (150 Hz), *Mid* (1 kHz) and *High*
+(5 kHz), ±18 dB, and one *Filter* knob: left closes a low-pass, right opens a high-pass, the middle
+is off. They come before the sends and are in every saved mix and track.
+
+**Glue** (MIX page): one knob for a stereo bus compressor on all the loops together: gentle and slow at
+the start, up to 4:1 at the top, with part of the level given back. *Attack* and *Release* are under it.
+The live input isn't squeezed. The master's soft clipper after it still catches the peaks.
+
+### Scenes
+
+The **MIX** page's four slots each hold the mix: every track's volume, pan, mute, sends, EQ, filter and scatter,
+the effects, the reverb, the glue and the master scatter. On a slot, **X** keeps the mix there, **A** brings it in
+and **Y** empties it. From the lanes, START + R2 keeps the mix in the next empty slot and START + L1 / R1 go through
+them. *Scenes in*: on the next *Bar*, or *Now*. The loops, pitch, windows and the master volume aren't touched.
+Scenes are saved with the session; each has a MIDI target.
+
+### Capture
+
+Conduit always keeps the last 40 seconds or so of what a take would have recorded. **START + A** turns the last
+**Capture bars** (MIX page: 1, 2, 4 or 8) into a loop, up to the bar line nearest your press, in time with
+what you were hearing. When there is no bar yet, it takes the last thing you played, from where it starts to where it
+stops, as a loop that isn't synced. It goes into the selected track when that's empty, otherwise the first
+empty one; with none empty it replaces the selected one. SELECT + B takes it back. With each track on its own input
+([Routing](#routing)) it is always the selected track, and the last 20 seconds.
 
 ### Scatter and the SEQ tab
 
@@ -511,6 +570,21 @@ the driver reports as 44.1 kHz (or the other way round) still records at its
 true pitch. The IO page's Diagnostics line shows that measured input rate
 (`in 48.0 kHz` when all is well), counts any input dropouts (`xrun`) and
 shows the last MIDI message received.
+
+### Sessions
+
+**FILES → Save the session** keeps the four loops exactly as they are, with their settings, the bar, the effects and the
+scenes, under a name you choose; the same name again saves over it. Choosing a session with **A** (twice, when there are
+loops that would go) opens it, stopped: START plays. **Y** twice deletes it. Undo steps, devices and the
+input's settings aren't part of it.
+
+The **autosave** (MIX page) writes the same thing by itself every 20 seconds or so when something has changed and
+nothing is being recorded or overdubbed, and as Conduit closes. Only loops that changed are written again. The next
+start keeps it as **LAST**, until the start after that; set to *Reopen*, Conduit opens it at once. A session is always
+written whole before it replaces the old one.
+
+Sessions are folders in `recordings/_sessions/`: a text file and a 32-bit float WAV for each loop. A full
+two-minute loop is 46 MB.
 
 ### Saving
 
@@ -795,6 +869,7 @@ src/main.c          UI, input (buttons, sticks, MIDI map), devices, save/load, s
 src/applog.c        the log (log.txt): timestamps, stderr, STAT / HW / INPUT, the monitor thread, crashes
 src/update.c, net.c self-update: GitHub's latest release, the download and unzip; HTTPS (Mbed TLS)
 src/dsp.c           engine: input FIFO, four tracks, sync transport (MIDI clock, the USB link), overdub/undo, FX, mixdown
+src/session.c       sessions and the autosave (its own thread)
 src/route.c         routing (brickio's routing page): brickio's channels into the engine's lanes, the mix and tracks out
 src/midi.c          USB MIDI in and clock out: raw ALSA devices, parser, reader thread; the USB link's leader side
 src/link.c          the clock link between Bricks: the bottom port as a USB gadget (configfs, FunctionFS), finding followers

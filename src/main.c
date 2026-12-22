@@ -6,6 +6,7 @@
 #include <SDL2/SDL.h>
 #include "dsp.h"
 #include "wav.h"
+#include "session.h"
 #include "midi.h"
 #include "font_data.h"
 #include "net.h"
@@ -52,15 +53,17 @@
 #define MSEQ_H_GRID 66   /* that strip */
 /* a settings pop-up, over the lanes (the one-screen layout) */
 #define POP_X 20
-#define POP_Y 228
+#define POP_Y 54           /* under the header, down to the footer: big controls */
 #define POP_W (SW - 40)
 #define POP_H (722 - POP_Y)
-#define FILE_ACT 2       /* the SAVE / FILES pop-up's first rows: save the mix + tracks, save the track */
+#define FILE_FIX 3       /* the SAVE / FILES pop-up's first rows: save the mix + tracks, the track, the session */
+#define FILE_ACT (FILE_FIX + G.nsess)   /* ... then the sessions, then the WAVs */
+#define MAX_SESS 64
 #define LANE_STEP (G.lane_h + 4)
 
 /* ------------------------------------------------------------ params */
 
-enum { K_PCT, K_LOOPPOS, K_ST, K_CENTS, K_ENUM, K_DB, K_MS, K_INT, K_GAIN, K_DECAY, K_PAN, K_SEND, K_SEC, K_HZ };
+enum { K_PCT, K_LOOPPOS, K_ST, K_CENTS, K_ENUM, K_DB, K_MS, K_INT, K_GAIN, K_DECAY, K_PAN, K_SEND, K_SEC, K_HZ, K_BPM, K_TFILT };
 typedef struct {
     const char *name; float min, max, step, coarse; int kind; const char *const *labels;
 } ParamDesc;
@@ -87,6 +90,13 @@ static const char *const L_SCBARS[] = { "1 bar", "2 bars", "4 bars", "8 bars" };
 static const char *const L_PRINT[] = { "Dry (FX heard only)", "With the live FX" };
 static const char *const L_INCH[] = { "Stereo (as it comes)", "Mono (L+R summed)", "Left only", "Right only" };
 static const char *const L_OUTCH[] = { "Stereo", "Mono" };
+static const char *const L_TEMPO[] = { "First loop sets the bar", "Set tempo" };
+static const char *const L_CLICK[] = { "Off", "While recording", "Always" };
+static const char *const L_COUNT[] = { "Off", "1 bar", "2 bars" };
+static const char *const L_WHEN[] = { "On the next bar", "At once" };
+static const char *const L_CAPB[] = { "1 bar", "2 bars", "4 bars", "8 bars" };
+static const char *const L_STRETCH[] = { "Tape (pitch and speed together)", "Time-stretch (stays in time)" };
+static const char *const L_AUTOSAVE[] = { "Off", "On (LAST in FILES)", "On, reopened at the next start" };
 static const char *const L_MCOUT[] = { "Mix + tracks (1-2 the mix, 3-6 tracks 1-4)", "Stereo tracks (1-2, 3-4, 5-6, 7-8, no mix)" };
 static const char *const L_MCIN[] = { "Shared (1-2, or the pop-up's pair)", "Per track (each its own input)" };
 static const char *const L_TRKIN[MC_SRC_N] = { "1 (mono)", "2 (mono)", "3 (mono)", "4 (mono)", "5 (mono)", "6 (mono)",
@@ -118,6 +128,23 @@ static const ParamDesc PD[P_COUNT] = {
     [P_SC_ROT]     = { "Rotate", 0, 63, 1, 4, K_INT, 0 },
     [P_SC_EVOLVE]  = { "Evolve", 0, 1, 0.05f, 0.25f, K_PCT, 0 },
     [P_SC_ATTACK]  = { "Slice attack", 1, 100, 1, 10, K_MS, 0 },
+    [P_STRETCH]    = { "Pitch by", 0, 1, 1, 1, K_ENUM, L_STRETCH },
+    [P_EQ_LOW]     = { "EQ low",  -18, 18, 1, 6, K_GAIN, 0 },
+    [P_EQ_MID]     = { "EQ mid",  -18, 18, 1, 6, K_GAIN, 0 },
+    [P_EQ_HIGH]    = { "EQ high", -18, 18, 1, 6, K_GAIN, 0 },
+    [P_TFILT]      = { "Track filter", -1, 1, 0.02f, 0.2f, K_TFILT, 0 },
+    [P_TRES]       = { "Filter resonance", 0, 0.97f, 0.05f, 0.2f, K_PCT, 0 },
+    [P_GLUE]       = { "Glue", 0, 1, 0.05f, 0.25f, K_PCT, 0 },
+    [P_GLUE_ATT]   = { "Glue attack", 1, 50, 1, 10, K_MS, 0 },
+    [P_GLUE_REL]   = { "Glue release", 50, 1500, 25, 200, K_MS, 0 },
+    [P_TEMPO_ON]   = { "Bar from", 0, 1, 1, 1, K_ENUM, L_TEMPO },
+    [P_TEMPO]      = { "Set tempo", 20, 300, 1, 10, K_BPM, 0 },
+    [P_CLICK]      = { "Metronome", 0, 2, 1, 1, K_ENUM, L_CLICK },
+    [P_CLICK_LVL]  = { "Click level", 0, 1, 0.05f, 0.25f, K_PCT, 0 },
+    [P_COUNT_IN]   = { "Count-in", 0, 2, 1, 1, K_ENUM, L_COUNT },
+    [P_SCENE_WHEN] = { "Scenes change", 0, 1, 1, 1, K_ENUM, L_WHEN },
+    [P_CAP_BARS]   = { "Capture takes", 0, 3, 1, 1, K_ENUM, L_CAPB },
+    [P_AUTOSAVE]   = { "Autosave", 0, 2, 1, 1, K_ENUM, L_AUTOSAVE },
     [P_MASTER]     = { "Master volume", 0, 1.5f, 0.05f, 0.25f, K_PCT, 0 },
     [P_MONITOR]    = { "Input monitor", 0, 1, 0.05f, 0.25f, K_PCT, 0 },
     [P_FILT_MODE]  = { "Filter", 0, 3, 1, 1, K_ENUM, L_FILT },
@@ -215,6 +242,11 @@ static const char *const PKEY[P_COUNT] = {
     [P_REC_WAIT] = "rec_wait", [P_BEATS] = "beats_per_bar", [P_CLOCK_OFS] = "clock_offset_ms",
     [P_CLOCK_START] = "midi_start_stop", [P_CLOCK_OUT] = "midi_clock_send",
     [P_START_OUT] = "midi_start_out", [P_IN_DIV] = "midi_in_div", [P_OUT_DIV] = "midi_out_div",
+    [P_STRETCH] = "stretch", [P_EQ_LOW] = "eq_low", [P_EQ_MID] = "eq_mid", [P_EQ_HIGH] = "eq_high",
+    [P_TFILT] = "track_filter", [P_TRES] = "track_filter_reso", [P_GLUE] = "glue", [P_GLUE_ATT] = "glue_attack_ms",
+    [P_GLUE_REL] = "glue_release_ms", [P_TEMPO_ON] = "tempo_set", [P_TEMPO] = "tempo_bpm", [P_CLICK] = "metronome",
+    [P_CLICK_LVL] = "metronome_level", [P_COUNT_IN] = "count_in", [P_SCENE_WHEN] = "scene_change",
+    [P_CAP_BARS] = "capture_bars", [P_AUTOSAVE] = "autosave",
     [P_MC] = "multichannel", [P_MC_OUT] = "mc_outputs", [P_MC_IN] = "mc_track_inputs",
     [P_TRK_IN1] = "t1_input", [P_TRK_IN2] = "t2_input", [P_TRK_IN3] = "t3_input", [P_TRK_IN4] = "t4_input",
 };
@@ -223,11 +255,13 @@ enum { ROW_IN_DEV = -1, ROW_OUT_DEV = -2, ROW_FOLDER = -3, ROW_DIAG = -4, ROW_TE
        ROW_H_TONE = -7, ROW_H_DLY = -8, ROW_H_VERB = -9, ROW_H_TSC = -10, ROW_H_MSC = -11,   /* section headings */
        ROW_BUFFER = -12, ROW_LATENCY = -13,   /* brickio's buffer and its round-trip test */
        ROW_ROUTING = -14,                     /* brickio's routing page: its preset */
+       ROW_SCENE1 = -15, ROW_SCENE4 = -18,    /* the scenes */
        ROW_END = -100 };
-enum { PG_TRACK, PG_SEQ, PG_FX, PG_SYNC, PG_IO, PG_MIDI, PG_FILES, PG_N };
-static const char *const PAGE_NAME[PG_N] = { "TRACK", "SEQ", "EFFECTS", "SYNC", "IO", "MIDI", "FILES" };
+enum { PG_TRACK, PG_SEQ, PG_FX, PG_MIX, PG_SYNC, PG_IO, PG_MIDI, PG_FILES, PG_N };
+static const char *const PAGE_NAME[PG_N] = { "TRACK", "SEQ", "EFFECTS", "MIX", "SYNC", "IO", "MIDI", "FILES" };
 static int PAGE_ROWS[PG_N][40] = {
-    { P_LOOP_START, P_LOOP_END, P_PITCH, P_FINE, P_REVERSE, P_VOLUME, P_PAN, P_FX_SEND, P_VERB_SEND, P_MUTE, P_SYNC, P_DECAY, P_DECAY_MODE, ROW_END },
+    { P_LOOP_START, P_LOOP_END, P_PITCH, P_FINE, P_REVERSE, P_VOLUME, P_PAN, P_FX_SEND, P_VERB_SEND, P_MUTE, P_SYNC, P_DECAY, P_DECAY_MODE,
+      P_STRETCH, P_EQ_LOW, P_EQ_MID, P_EQ_HIGH, P_TFILT, P_TRES, ROW_END },
     { ROW_H_TSC, P_SC_MODE, P_SC_DIV, P_SC_TRIG, P_SC_HITS, P_SC_STEPS, P_SC_ROT, P_SC_AMOUNT, P_SC_GATE, P_SC_ATTACK, P_SC_BARS, P_SC_EVOLVE, P_SC_VAR,
       ROW_H_MSC, P_MSC_MODE, P_MSC_FB, P_MSC_FREEZE, P_MSC_DIV, P_MSC_TRIG, P_MSC_HITS, P_MSC_STEPS, P_MSC_ROT, P_MSC_AMOUNT,
       P_MSC_GATE, P_MSC_ATTACK, P_MSC_BARS, P_MSC_EVOLVE, P_MSC_VAR, ROW_END },
@@ -235,7 +269,8 @@ static int PAGE_ROWS[PG_N][40] = {
       ROW_H_DLY, P_DLY_MIX, P_DLY_SYNC, P_DLY_TIME, P_DLY_FB, P_PINGPONG, P_DLY_TONE, P_DLY_LOWCUT, P_DLY_WOW, P_DLY_WOW_RATE, P_DLY_DRIVE,
       ROW_H_VERB, P_VERB_TYPE, P_VERB_LEVEL, P_VERB_TIME, P_VERB_PRE, P_VERB_SIZE, P_VERB_DAMP, P_VERB_DIFF, P_VERB_WIDTH, P_VERB_LOWCUT, P_VERB_HICUT,
       ROW_END },
-    { P_CLOCK, P_REC_WAIT, P_BEATS, P_CLOCK_OFS, P_CLOCK_START, P_IN_DIV, P_CLOCK_OUT, P_START_OUT, P_OUT_DIV, ROW_TEMPO, ROW_MIDI_DEV, ROW_END },
+    { ROW_SCENE1, ROW_SCENE1 - 1, ROW_SCENE1 - 2, ROW_SCENE4, P_SCENE_WHEN, P_GLUE, P_GLUE_ATT, P_GLUE_REL, P_CAP_BARS, P_AUTOSAVE, ROW_END },
+    { P_CLOCK, P_REC_WAIT, P_BEATS, P_TEMPO_ON, P_TEMPO, P_CLICK, P_CLICK_LVL, P_COUNT_IN, P_CLOCK_OFS, P_CLOCK_START, P_IN_DIV, P_CLOCK_OUT, P_START_OUT, P_OUT_DIV, ROW_TEMPO, ROW_MIDI_DEV, ROW_END },
     { ROW_IN_DEV, ROW_OUT_DEV, ROW_BUFFER, ROW_LATENCY, P_IN_GAIN, P_IN_CHAN, P_MONITOR, P_IN_VERB_SEND, P_IN_FX_SEND, P_IN_PRINT, P_MASTER, P_OUT_MONO, P_TRIGGER, P_THRESH, P_AUTOPLAY, P_SAVE_FMT, P_DUB_ALIGN, ROW_FOLDER, ROW_DIAG,
       ROW_ROUTING, ROW_END },
     { ROW_END },
@@ -246,34 +281,42 @@ static int PAGE_ROWS[PG_N][40] = {
  * page's rows are put in this order */
 #define GCOL(t) (-200 - (t))
 #define GPAIR (-150)   /* the next two share a row */
+#define GBREAK (-151)  /* a page too full for big controls: the columns from here on a second screen of it (UP / DOWN go on to it) */
 enum { GT_WINDOW, GT_PITCH, GT_LEVEL, GT_SENDS, GT_TSC_PAT, GT_TSC_SHAPE, GT_MSC_PAT, GT_MSC_SHAPE,
        GT_TONE, GT_DLY, GT_DLY2, GT_VERB, GT_VERB2,
-       GT_CLOCK, GT_MIDI, GT_MIDI_OUT, GT_INPUT, GT_LIVE, GT_DEVS, GT_MULTI, GT_N };
+       GT_CLOCK, GT_MIDI, GT_MIDI_OUT, GT_INPUT, GT_LIVE, GT_DEVS, GT_MULTI, GT_EQ, GT_SCENES, GT_GLUE, GT_KEEP, GT_TEMPO, GT_MSC_FB, GT_OUT, GT_N };
 static const char *const GRID_TITLE[GT_N] = { "LOOP", "PITCH  DECAY", "LEVEL", "SENDS", "TRACK %d PATTERN",
     "TRACK %d SHAPE", "MIX PATTERN", "MIX SHAPE", "DRIVE  CRUSH  FILTER", "DELAY", "DELAY COLOUR", "REVERB", "REVERB TONE",
-    "BAR", "MIDI CLOCK IN", "MIDI CLOCK OUT", "INPUT  RECORDING", "LIVE FX  OUTPUT", "DEVICES", "ROUTING" };
+    "BAR", "MIDI CLOCK IN", "MIDI CLOCK OUT", "INPUT", "LIVE FX  TAKES", "DEVICES", "ROUTING",
+    "EQ  FILTER", "SCENES", "GLUE  (THE MIX)", "CAPTURE  SESSION", "TEMPO  CLICK", "MIX FEEDBACK", "OUTPUT" };
 static const int GRID[PG_N][48] = {
     [PG_TRACK] = { GCOL(GT_WINDOW), GPAIR, P_LOOP_START, P_LOOP_END, GPAIR, P_SYNC, P_REVERSE,
-                   GCOL(GT_PITCH), GPAIR, P_PITCH, P_FINE, GPAIR, P_DECAY, P_DECAY_MODE,
-                   GCOL(GT_LEVEL), GPAIR, P_VOLUME, P_PAN, P_MUTE,
+                   GCOL(GT_PITCH), GPAIR, P_PITCH, P_FINE, GPAIR, P_DECAY, P_DECAY_MODE, P_STRETCH,
+                   GCOL(GT_LEVEL), GPAIR, P_VOLUME, P_PAN, P_MUTE, GBREAK,
+                   GCOL(GT_EQ), GPAIR, P_EQ_LOW, P_EQ_MID, GPAIR, P_EQ_HIGH, P_TFILT, P_TRES,
                    GCOL(GT_SENDS), P_FX_SEND, P_VERB_SEND, ROW_END },
-    [PG_SEQ] = { GCOL(GT_TSC_PAT), GPAIR, P_SC_MODE, P_SC_DIV, P_SC_TRIG, GPAIR, P_SC_HITS, P_SC_STEPS, P_SC_ROT,
-                 GCOL(GT_TSC_SHAPE), GPAIR, P_SC_AMOUNT, P_SC_GATE, GPAIR, P_SC_ATTACK, P_SC_BARS, GPAIR, P_SC_EVOLVE, P_SC_VAR,
-                 GCOL(GT_MSC_PAT), GPAIR, P_MSC_MODE, P_MSC_DIV, P_MSC_TRIG, GPAIR, P_MSC_HITS, P_MSC_STEPS, P_MSC_ROT,
-                 GCOL(GT_MSC_SHAPE), GPAIR, P_MSC_FB, P_MSC_FREEZE, GPAIR, P_MSC_AMOUNT, P_MSC_GATE,
-                 GPAIR, P_MSC_ATTACK, P_MSC_BARS, GPAIR, P_MSC_EVOLVE, P_MSC_VAR, ROW_END },
-    [PG_FX] = { GCOL(GT_TONE), P_DRIVE, GPAIR, P_BITS, P_DOWNS, P_FILT_MODE, GPAIR, P_CUTOFF, P_RESO,
+    [PG_SEQ] = { GCOL(GT_TSC_PAT), GPAIR, P_SC_MODE, P_SC_DIV, GPAIR, P_SC_TRIG, P_SC_ROT, GPAIR, P_SC_HITS, P_SC_STEPS,
+                 GCOL(GT_TSC_SHAPE), GPAIR, P_SC_AMOUNT, P_SC_GATE, GPAIR, P_SC_ATTACK, P_SC_BARS, GPAIR, P_SC_EVOLVE, P_SC_VAR, GBREAK,
+                 GCOL(GT_MSC_PAT), GPAIR, P_MSC_MODE, P_MSC_DIV, GPAIR, P_MSC_TRIG, P_MSC_ROT, GPAIR, P_MSC_HITS, P_MSC_STEPS,
+                 GCOL(GT_MSC_SHAPE), GPAIR, P_MSC_AMOUNT, P_MSC_GATE, GPAIR, P_MSC_ATTACK, P_MSC_BARS, GPAIR, P_MSC_EVOLVE, P_MSC_VAR,
+                 GCOL(GT_MSC_FB), P_MSC_FB, P_MSC_FREEZE, ROW_END },
+    [PG_FX] = { GCOL(GT_TONE), GPAIR, P_DRIVE, P_FILT_MODE, GPAIR, P_BITS, P_DOWNS, GPAIR, P_CUTOFF, P_RESO,
                 GCOL(GT_DLY), GPAIR, P_DLY_MIX, P_DLY_FB, P_DLY_SYNC, GPAIR, P_DLY_TIME, P_PINGPONG,
-                GCOL(GT_DLY2), GPAIR, P_DLY_TONE, P_DLY_LOWCUT, GPAIR, P_DLY_WOW, P_DLY_WOW_RATE, P_DLY_DRIVE,
+                GCOL(GT_DLY2), GPAIR, P_DLY_TONE, P_DLY_LOWCUT, GPAIR, P_DLY_WOW, P_DLY_WOW_RATE, P_DLY_DRIVE, GBREAK,
                 GCOL(GT_VERB), P_VERB_TYPE, GPAIR, P_VERB_LEVEL, P_VERB_TIME, GPAIR, P_VERB_PRE, P_VERB_SIZE,
                 GCOL(GT_VERB2), GPAIR, P_VERB_DAMP, P_VERB_DIFF, GPAIR, P_VERB_WIDTH, P_VERB_LOWCUT, P_VERB_HICUT, ROW_END },
+    [PG_MIX] = { GCOL(GT_SCENES), ROW_SCENE1, ROW_SCENE1 - 1, ROW_SCENE1 - 2, ROW_SCENE4,
+                 GCOL(GT_GLUE), P_GLUE, GPAIR, P_GLUE_ATT, P_GLUE_REL,
+                 GCOL(GT_KEEP), P_SCENE_WHEN, P_CAP_BARS, P_AUTOSAVE, ROW_END },
     [PG_SYNC] = { GCOL(GT_CLOCK), GPAIR, P_BEATS, P_REC_WAIT, P_CLOCK_OFS, ROW_TEMPO,
+                  GCOL(GT_TEMPO), GPAIR, P_TEMPO_ON, P_TEMPO, GPAIR, P_CLICK, P_CLICK_LVL, P_COUNT_IN, GBREAK,
                   GCOL(GT_MIDI), P_CLOCK, GPAIR, P_CLOCK_START, P_IN_DIV, ROW_MIDI_DEV,
                   GCOL(GT_MIDI_OUT), GPAIR, P_CLOCK_OUT, P_START_OUT, P_OUT_DIV, ROW_END },
-    [PG_IO] = { GCOL(GT_INPUT), GPAIR, P_IN_GAIN, P_MONITOR, P_IN_CHAN, GPAIR, P_TRIGGER, P_THRESH, GPAIR, P_AUTOPLAY, P_DUB_ALIGN,
-                GCOL(GT_LIVE), GPAIR, P_IN_FX_SEND, P_IN_VERB_SEND, GPAIR, P_IN_PRINT, P_MASTER, GPAIR, P_OUT_MONO, P_SAVE_FMT,
-                GCOL(GT_DEVS), ROW_IN_DEV, ROW_OUT_DEV, GPAIR, ROW_BUFFER, ROW_LATENCY, GPAIR, ROW_FOLDER, ROW_DIAG,
-                GCOL(GT_MULTI), ROW_ROUTING, ROW_END },
+    [PG_IO] = { GCOL(GT_INPUT), GPAIR, P_IN_GAIN, P_MONITOR, GPAIR, P_TRIGGER, P_THRESH, P_IN_CHAN,
+                GCOL(GT_LIVE), GPAIR, P_IN_FX_SEND, P_IN_VERB_SEND, P_IN_PRINT, GPAIR, P_AUTOPLAY, P_DUB_ALIGN,
+                GCOL(GT_OUT), P_MASTER, P_OUT_MONO, P_SAVE_FMT, GBREAK,
+                GCOL(GT_DEVS), ROW_IN_DEV, ROW_OUT_DEV, GPAIR, ROW_BUFFER, ROW_LATENCY,
+                GCOL(GT_MULTI), ROW_ROUTING, ROW_FOLDER, ROW_DIAG, ROW_END },
 };
 static int grid_on;
 static int grid_page(int pg) { return grid_on && GRID[pg][0] <= GCOL(0); }
@@ -282,7 +325,7 @@ static void grid_apply(void)
     for (int pg = 0; pg < PG_N; pg++) {
         if (!grid_page(pg)) continue;
         int n = 0;
-        for (int i = 0; GRID[pg][i] != ROW_END; i++) if (GRID[pg][i] > GCOL(0) && GRID[pg][i] != GPAIR) PAGE_ROWS[pg][n++] = GRID[pg][i];
+        for (int i = 0; GRID[pg][i] != ROW_END; i++) if (GRID[pg][i] > GCOL(0) && GRID[pg][i] != GPAIR && GRID[pg][i] != GBREAK) PAGE_ROWS[pg][n++] = GRID[pg][i];
         PAGE_ROWS[pg][n] = ROW_END;
     }
 }
@@ -297,7 +340,9 @@ static const char *const ACT_KEY[A_N] = { "up", "down", "left", "right", "a", "b
 
 /* things a button or a MIDI note / CC can do */
 enum { ACT_REC, ACT_PLAY, ACT_DUB, ACT_ERASE, ACT_UNDO, ACT_REVERSE, ACT_MUTE, ACT_NEXT, ACT_PREV,
-       ACT_SEL, ACT_SAVE_ALL, ACT_SAVE_TRACK, ACT_RESAMPLE, ACT_PLAY_ALL, ACT_FX, ACT_VERB, ACT_XY, ACT_SCATTER, ACT_SC_NEXT, ACT_MSC, ACT_MSC_NEXT, ACT_MSC_FREEZE };
+       ACT_SEL, ACT_SAVE_ALL, ACT_SAVE_TRACK, ACT_RESAMPLE, ACT_PLAY_ALL, ACT_FX, ACT_VERB, ACT_XY, ACT_SCATTER, ACT_SC_NEXT, ACT_MSC, ACT_MSC_NEXT, ACT_MSC_FREEZE,
+       ACT_CAPTURE, ACT_MULTIPLY, ACT_REDO, ACT_COPY, ACT_SWAP_UP, ACT_SWAP_DOWN, ACT_TAP, ACT_SCENE_PREV, ACT_SCENE_NEXT,
+       ACT_SCENE, ACT_SCENE_SET /* k: the scene */ };
 /* the live controls (analog sticks, or mapped knobs) */
 enum { LIVE_WPOS, LIVE_WSIZE, LIVE_BEND, LIVE_DIR, LIVE_MIX_X, LIVE_MIX_Y };
 
@@ -305,7 +350,7 @@ enum { LIVE_WPOS, LIVE_WSIZE, LIVE_BEND, LIVE_DIR, LIVE_MIX_X, LIVE_MIX_Y };
 enum { MT_ACT, MT_PARAM, MT_LIVE };
 typedef struct { char key[32], name[48]; int kind, id, trk; } Target;   /* trk -1: the selected track */
 typedef struct { uint8_t type, ch, num, hi; } Bind;                      /* type 0: none */
-#define MAX_TARGETS 128
+#define MAX_TARGETS 256
 
 /* ---------------------------------------------------------------- app */
 
@@ -332,6 +377,15 @@ typedef struct {
     int rows_vis;                           /* list rows on screen */
     char files[MAX_FILES][256]; long fsize[MAX_FILES]; int nfiles;
     int del_confirm; Uint32 confirm_until; int clear_confirm;
+
+    SessInfo sess[MAX_SESS]; int nsess;
+    char sess_name[NP_NAME_MAX + 1];        /* the session last saved or opened: saving offers it again */
+    int np_sess;                            /* the name pop-up is naming a session, not a WAV */
+    int auto_on, auto_said; Uint32 auto_next;   /* the autosave */
+    int cap_on; CapReq cap;                 /* a capture waiting for its last frames */
+    int cap_to;                             /* the track the capture goes into */
+    int copy_k; Uint32 copy_until;          /* a track picked up to copy: its number (1-4), 0 none */
+    Uint32 tap[8]; int ntap;
 
     char toast[200]; Uint32 toast_until; int toast_bad;
     char rec_dir[512], cfg_path[512];
@@ -414,6 +468,14 @@ static void stamp_base(char *out, size_t sz, const char *probe_suffix)
     }
 }
 
+/* the sessions, in a folder of recordings/ that isn't one of its own (samplefs skips the name) */
+static const char *sess_root(void)
+{
+    static char p[600];
+    snprintf(p, sizeof p, "%s/_sessions", G.rec_dir);
+    return p;
+}
+
 /* the WAVs in recordings/ and in its folders ("FOLDER/name.wav"), newest first (brickio's samplefs) */
 static void scan_files(void)
 {
@@ -421,6 +483,7 @@ static void scan_files(void)
     int n = sfs_list_wavs(G.rec_dir, ents, MAX_FILES, SFS_NEWEST);
     for (int i = 0; i < n; i++) { snprintf(G.files[i], sizeof G.files[i], "%.*s", SFS_REL - 1, ents[i].rel); G.fsize[i] = (long)ents[i].size; }
     G.nfiles = n;
+    G.nsess = sess_list(sess_root(), G.sess, MAX_SESS);
     if (G.sel_row[PG_FILES] >= G.nfiles + FILE_ACT) G.sel_row[PG_FILES] = G.nfiles + FILE_ACT - 1;
 }
 
@@ -462,11 +525,19 @@ static void build_targets(void)
         { ACT_MSC, "master_scatter_toggle", "Master scatter on/off" },
         { ACT_MSC_NEXT, "master_scatter_next", "Master scatter: next variation" },
         { ACT_MSC_FREEZE, "master_freeze_toggle", "Master scatter: freeze on/off" },
+        { ACT_CAPTURE, "capture", "Capture what was just played" }, { ACT_MULTIPLY, "multiply", "Loop twice as long" },
+        { ACT_REDO, "redo", "Redo" }, { ACT_COPY, "copy", "Copy track: pick up / put down" },
+        { ACT_SWAP_UP, "swap_up", "Swap with the track above" }, { ACT_SWAP_DOWN, "swap_down", "Swap with the track below" },
+        { ACT_TAP, "tap_tempo", "Tap tempo" }, { ACT_SCENE_PREV, "scene_prev", "Previous scene" }, { ACT_SCENE_NEXT, "scene_next", "Next scene" },
     };
     char k[32];
     G.ntg = 0;
     for (size_t i = 0; i < sizeof acts / sizeof acts[0]; i++) add_target(MT_ACT, acts[i].act, -1, acts[i].key, "%s", acts[i].name);
     for (int t = 0; t < CD_TRACKS; t++) { snprintf(k, sizeof k, "select_%d", t + 1); add_target(MT_ACT, ACT_SEL, t, k, "Select track %d", t + 1); }
+    for (int i = 0; i < CD_SCENES; i++) {
+        snprintf(k, sizeof k, "scene_%d", i + 1); add_target(MT_ACT, ACT_SCENE, i, k, "Scene %d", i + 1);
+        snprintf(k, sizeof k, "scene_%d_keep", i + 1); add_target(MT_ACT, ACT_SCENE_SET, i, k, "Keep the mix as scene %d", i + 1);
+    }
     add_target(MT_LIVE, LIVE_WPOS, -1, "window_pos", "Window position (scrub)");
     add_target(MT_LIVE, LIVE_WSIZE, -1, "window_size", "Window size");
     add_target(MT_LIVE, LIVE_BEND, -1, "bend", "Pitch bend (+-12 st)");
@@ -510,13 +581,15 @@ static const int PERSIST[] = { P_MASTER, P_MONITOR, P_IN_GAIN, P_IN_CHAN, P_OUT_
                                P_VERB_DIFF, P_VERB_WIDTH, P_VERB_LOWCUT, P_VERB_HICUT,
                                P_IN_FX_SEND, P_IN_VERB_SEND, P_IN_PRINT,
                                P_MSC_DIV, P_MSC_AMOUNT, P_MSC_GATE, P_MSC_BARS, P_MSC_TRIG, P_MSC_HITS, P_MSC_STEPS, P_MSC_ROT,
-                               P_MSC_EVOLVE, P_MSC_ATTACK, P_MSC_FB };
+                               P_MSC_EVOLVE, P_MSC_ATTACK, P_MSC_FB,
+                               P_GLUE, P_GLUE_ATT, P_GLUE_REL, P_TEMPO_ON, P_TEMPO, P_CLICK, P_CLICK_LVL, P_COUNT_IN,
+                               P_SCENE_WHEN, P_CAP_BARS, P_AUTOSAVE };
 /* the old multichannel settings: read from conduit.cfg (no longer written), into routing.txt once (route_load) */
 static const int LEGACY[] = { P_MC, P_MC_OUT, P_MC_IN, P_TRK_IN1, P_TRK_IN2, P_TRK_IN3, P_TRK_IN4 };
 static int legacy_seen;
 static const int PERSIST_T[] = { P_DECAY, P_DECAY_MODE, P_VOLUME, P_PAN, P_FX_SEND, P_VERB_SEND, P_SYNC,
                                   P_SC_DIV, P_SC_AMOUNT, P_SC_GATE, P_SC_BARS, P_SC_TRIG, P_SC_HITS, P_SC_STEPS, P_SC_ROT,
-                                  P_SC_EVOLVE, P_SC_ATTACK };
+                                  P_SC_EVOLVE, P_SC_ATTACK, P_STRETCH };
 #define NPERSIST (int)(sizeof PERSIST / sizeof PERSIST[0])
 #define NPERSIST_T (int)(sizeof PERSIST_T / sizeof PERSIST_T[0])
 
@@ -1036,6 +1109,7 @@ static void name_saved(void)
 }
 
 /* the buttons while the name pop-up is up (MENU cancels, as B) */
+static void session_save(void);
 static void name_button(int a)
 {
     static const int map[A_N] = { [A_UP] = NP_UP + 1, [A_DOWN] = NP_DOWN + 1, [A_LEFT] = NP_LEFT + 1,
@@ -1044,6 +1118,11 @@ static void name_button(int a)
                                   [A_SEL] = NP_SELECT + 1, [A_MENU] = NP_B + 1 };
     if (a < 0 || a >= A_N || !map[a]) return;
     int r = np_button(map[a] - 1);
+    if (G.np_sess) {
+        if (r == NP_SAVED || r == NP_CANCELLED) G.np_sess = 0;
+        if (r == NP_SAVED) session_save();
+        return;
+    }
     if (r == NP_SAVED) name_saved();
     else if (r == NP_CANCELLED) { saved.n = 0; toast(0, "Kept as saved (in recordings/)"); }
 }
@@ -1065,9 +1144,11 @@ static int resample_mosaic(int k)
     if (n > 0) {
         for (int j = 0; j < CD_TRACKS; j++) if (j != k && trk(j)->playing) trk(j)->p[P_MUTE] = 1;
         t->p[P_MUTE] = 0; t->p[P_PITCH] = 0; t->p[P_FINE] = 0; t->p[P_REVERSE] = 0; t->p[P_VOLUME] = 1; t->p[P_PAN] = 0;
-        t->p[P_VERB_SEND] = 0; t->p[P_SC_MODE] = SC_OFF;
+        t->p[P_VERB_SEND] = 0; t->p[P_SC_MODE] = SC_OFF; eng_reset_track_tone(t->p);
         eng_set_buffer(e, k, b, n);
+        float glue = e->p[P_GLUE], ga = e->p[P_GLUE_ATT], gr = e->p[P_GLUE_REL];   /* it comes after the mosaic: not in what was kept */
         eng_reset_fx_params(e->p);
+        e->p[P_GLUE] = glue; e->p[P_GLUE_ATT] = ga; e->p[P_GLUE_REL] = gr;
         fx_reset(&e->fx, e->p);
         e->p[P_MSC_MODE] = SC_OFF; e->p[P_MSC_FREEZE] = 0;
         t->playing = 1;
@@ -1103,7 +1184,8 @@ static void resample(int k)
     Track *t = trk(k);
     t->p[P_MUTE] = 0; t->p[P_PITCH] = 0; t->p[P_FINE] = 0; t->p[P_REVERSE] = 0; t->p[P_VOLUME] = 1; t->p[P_PAN] = 0;
     t->p[P_VERB_SEND] = 0;   /* the reverb is printed in already */
-    t->p[P_SC_MODE] = SC_OFF; /* and the scatter, */
+    t->p[P_SC_MODE] = SC_OFF; /* and the scatter, the EQ and filter, */
+    eng_reset_track_tone(t->p);
     G.eng.p[P_MSC_MODE] = SC_OFF;   /* the master's too */
     eng_set_buffer(&G.eng, k, b, n);
     eng_reset_fx_params(G.eng.p);
@@ -1139,15 +1221,293 @@ static void play_all(void)
     toast(0, any ? "All tracks stopped" : "All tracks playing");
 }
 
+static void undid(int k, int u, int left, int redo)
+{
+    const char *re = redo ? "re" : "un", *what = u == UNDO_ERASE ? (redo ? "erased again" : "loop back (stopped), B plays it")
+        : u == UNDO_TAKE ? "take" : u == UNDO_PASTE ? "copy" : "overdub";
+    if (!u) toast(1, "Track %d: nothing to %sdo", k + 1, re);
+    else toast(0, "Track %d: %s%s%s (%d more)", k + 1, u == UNDO_ERASE ? "" : re, u == UNDO_ERASE ? "" : "did ", what, left);
+}
+
 static void do_undo(int k)
 {
     aud_lock();
-    int u = eng_undo(&G.eng, k);
+    int u = eng_undo(&G.eng, k), left = eng_undo_count(&G.eng, k);
     aud_unlock();
-    int left = eng_undo_count(&G.eng, k);
-    if (!u) toast(1, "Track %d: nothing to undo", k + 1);
-    else toast(0, "Track %d: %s (%d more undo%s)", k + 1, u == UNDO_ERASE ? "loop back (stopped), B plays it" : "undid overdub",
-               left, left == 1 ? "" : "s");
+    undid(k, u, left, 0);
+}
+
+static void do_redo(int k)
+{
+    aud_lock();
+    int u = eng_redo(&G.eng, k), left = eng_redo_count(&G.eng, k);
+    aud_unlock();
+    undid(k, u, left, 1);
+}
+
+/* a track that is free to be given another take: any overdub on it stopped, and its last frames written */
+static int settle(int k)
+{
+    Track *t = trk(k);
+    if (t->rec_state == ST_REC) { toast(1, "Track %d is recording", k + 1); return 0; }
+    if (t->overdub) { t->overdub = 0; SDL_Delay(30); }
+    return 1;
+}
+
+static void do_multiply(int k)
+{
+    Take n;
+    if (!settle(k)) return;
+    int r = eng_take_double(&G.eng, k, &n);
+    if (r == -1) toast(1, "Track %d can't be longer (%d s at most)", k + 1, MAX_SECONDS);
+    else if (r == -2) toast(1, "Track %d's window is too short to double", k + 1);
+    else if (r != 1) toast(1, "Track %d: nothing to double", k + 1);
+    else {
+        aud_lock(); eng_take_put(&G.eng, k, &n); aud_unlock();
+        int ls, le; eng_loop_range(&G.eng, k, &ls, &le);
+        char len[32]; describe_len(len, sizeof len, le - ls, eng_track_synced(&G.eng, k) ? trk(k)->cyc_rec : 0);
+        toast(0, "Track %d twice as long: %s", k + 1, len);
+    }
+}
+
+/* once: the track picked up; again on another track: a copy of it put there */
+static void do_copy(int k)
+{
+    if (!G.copy_k || SDL_GetTicks() > G.copy_until) {
+        if (!eng_track_has(&G.eng, k)) { toast(1, "Track %d: nothing to copy", k + 1); return; }
+        G.copy_k = k + 1; G.copy_until = SDL_GetTicks() + 20000;
+        toast(0, "Track %d picked up: go to another track, START+Y puts a copy there", k + 1);
+        return;
+    }
+    int from = G.copy_k - 1;
+    G.copy_k = 0;
+    if (from == k) { toast(0, "Copy put away"); return; }
+    if (!settle(from) || !settle(k)) return;
+    Take n;
+    if (eng_take_copy(&G.eng, from, &n) != 1) { toast(1, "Nothing left to copy on track %d", from + 1); return; }
+    aud_lock(); eng_take_put(&G.eng, k, &n); aud_unlock();
+    toast(0, "Track %d copied to track %d", from + 1, k + 1);
+}
+
+static void do_swap(int k, int dir)
+{
+    int o = k + dir;
+    if (o < 0 || o >= CD_TRACKS) return;
+    aud_lock();
+    int r = eng_swap(&G.eng, k, o);
+    aud_unlock();
+    if (!r) { toast(1, "Stop recording first"); return; }
+#define SWAPF(a) do { float x_ = G.a[k]; G.a[k] = G.a[o]; G.a[o] = x_; } while (0)
+    SWAPF(send_mem); SWAPF(verb_mem); SWAPF(sc_mem);
+#undef SWAPF
+    /* what is on its way between tracks goes with them */
+    if (G.copy_k == k + 1) G.copy_k = o + 1; else if (G.copy_k == o + 1) G.copy_k = k + 1;
+    if (G.cap_to == k) G.cap_to = o; else if (G.cap_to == o) G.cap_to = k;   /* (G.cap.trk stays: the input it was played on) */
+    if (G.sel == k) G.sel = o;
+    toast(0, "Tracks %d and %d changed places", k + 1, o + 1);
+}
+
+/* what was just played, as a loop: into the selected track when it's empty, else the first one that is
+ * (each track hears its own input Per track: then always the selected one). It can take a moment for the last of
+ * it to come in: capture_tick puts it there */
+static void do_capture(int k)
+{
+    if (G.cap_on) return;
+    if (!G.eng.trk_in && trk(k)->len > 1)
+        for (int j = 0; j < CD_TRACKS; j++) if (trk(j)->len < 2 && trk(j)->rec_state == ST_IDLE) { k = j; break; }
+    if (trk(k)->rec_state == ST_REC) { toast(1, "Track %d is recording", k + 1); return; }
+    aud_lock();
+    G.cap_on = eng_capture_ask(&G.eng, k, 1 << (int)G.eng.p[P_CAP_BARS], &G.cap);
+    aud_unlock();
+    G.cap_to = k;
+    if (!G.cap_on) toast(1, "Nothing to capture yet");
+}
+
+static void capture_tick(void)
+{
+    if (!G.cap_on || !eng_capture_ready(&G.eng, &G.cap)) return;
+    G.cap_on = 0;
+    int k = G.cap_to;
+    Take n;
+    if (!settle(k)) return;
+    if (!eng_capture_take(&G.eng, &G.cap, &n)) { toast(1, "Nothing to capture: the input was silent"); return; }
+    int len = n.len - (n.synced ? CD_XFADE : 0);
+    aud_lock(); eng_take_put(&G.eng, k, &n); aud_unlock();
+    G.sel = k;
+    char ls[32]; describe_len(ls, sizeof ls, len, G.cap.bars ? G.cap.cyc : 0);
+    toast(0, "Captured %s into track %d (SELECT+B takes it back)", ls, k + 1);
+}
+
+/* the bar from a set tempo, going on at the loop's own when there is one */
+static int first_take(void)
+{
+    for (int k = 0; k < CD_TRACKS; k++)
+        if (trk(k)->rec_state == ST_REC && trk(k)->rec_first) { toast(1, "This loop is setting the bar: finish it first"); return 1; }
+    return 0;
+}
+
+static int tempo_on(void)
+{
+    Engine *e = &G.eng;
+    if (e->p[P_TEMPO_ON] > 0.5f) return 1;
+    if (first_take()) return 0;
+    if (e->tr.cyc > 0 && eng_bar_used(e)) {
+        double bpm = 60.0 * CD_SR * (int)e->p[P_BEATS] / e->tr.cyc;
+        if (bpm < PD[P_TEMPO].min || bpm > PD[P_TEMPO].max) { toast(1, "The loop's bar is %.1f BPM: change Beats per bar first", bpm); return 0; }
+        e->p[P_TEMPO] = (float)bpm;
+    }
+    e->p[P_TEMPO_ON] = 1;
+    return 1;
+}
+
+static void do_tap(void)
+{
+    Engine *e = &G.eng;
+    Uint32 now = G.ev_ms ? G.ev_ms : SDL_GetTicks();
+    if (e->tr.following) { toast(1, "The tempo comes from the MIDI clock"); return; }
+    if (e->p[P_TEMPO_ON] < 0.5f && first_take()) return;
+    if (G.ntap && now - G.tap[G.ntap - 1] > 2500) G.ntap = 0;
+    if (G.ntap == 8) { memmove(G.tap, G.tap + 1, sizeof G.tap - sizeof G.tap[0]); G.ntap--; }
+    G.tap[G.ntap++] = now;
+    if (G.ntap < 4 || now == G.tap[0]) { toast(0, "Tap tempo: %d", G.ntap); return; }
+    float bpm = 60000.f * (float)(G.ntap - 1) / (float)(now - G.tap[0]);
+    e->p[P_TEMPO] = clamp_param(P_TEMPO, floorf(bpm * 10 + 0.5f) / 10); e->p[P_TEMPO_ON] = 1;
+    toast(0, "Tempo %.1f BPM", e->p[P_TEMPO]);
+}
+
+static void scene_recall(int i)
+{
+    if (!eng_scene_recall(&G.eng, i)) toast(1, "Scene %d is empty (MIX page: X keeps the mix there)", i + 1);
+    else toast(0, "Scene %d%s", i + 1, G.eng.p[P_SCENE_WHEN] < 0.5f && G.eng.tr.running ? " on the next bar" : "");
+}
+
+static void scene_store(int i)
+{
+    aud_lock(); eng_scene_store(&G.eng, i); aud_unlock();
+    toast(0, "The mix kept as scene %d", i + 1);
+}
+
+static void scene_step(int dir)
+{
+    int at = G.eng.scene_req >= 0 ? G.eng.scene_req : G.eng.scene_cur;
+    if (at < 0) at = dir > 0 ? CD_SCENES - 1 : 0;
+    for (int n = 0; n < CD_SCENES; n++) {
+        at = (at + dir + CD_SCENES) % CD_SCENES;
+        if (G.eng.scene[at].used) { scene_recall(at); return; }
+    }
+    toast(1, "No scenes yet (START+R2 keeps the mix as one)");
+}
+
+/* ------------------------------------------------------------ sessions */
+
+static void session_ask(void)
+{
+    SessSnap *s = malloc(sizeof *s);
+    if (!s) return;
+    sess_snap(&G.eng, s);
+    int any = sess_any(s);
+    free(s);
+    if (any_recording()) { toast(1, "Stop recording first"); return; }
+    if (!any) { toast(1, "Nothing recorded yet"); return; }
+    char nm[NP_NAME_MAX + 1];
+    if (*G.sess_name) snprintf(nm, sizeof nm, "%s", G.sess_name);
+    else sfs_stamp_name(nm, sizeof nm, "SET", time(NULL));
+    NpOpen o = { .title = "SAVE THE SESSION AS", .name = nm };
+    np_open(&o);
+    G.np_sess = 1;
+}
+
+static void session_save(void)
+{
+    char nm[NP_NAME_MAX + 1] = "", to[NP_NAME_MAX + 8], dir[700], nf[NP_NAME_MAX + 1]; int fo;
+    np_result(nm, sizeof nm, &fo, nf, sizeof nf);
+    if (!*nm) return;
+    /* its own name again: saved over. Another session's (or the autosave's): the next free one */
+    snprintf(to, sizeof to, "%s", nm);
+    snprintf(dir, sizeof dir, "%s/%s", sess_root(), to);
+    for (int i = 2; i < 1000 && (!strcmp(to, SESS_AUTO) || !strcmp(to, SESS_LAST) || (strcmp(to, G.sess_name) && !access(dir, F_OK))); i++) {
+        char num[8]; snprintf(num, sizeof num, "-%d", i % 1000);
+        snprintf(to, sizeof to, "%.*s%s", NP_NAME_MAX - (int)strlen(num), nm, num);
+        snprintf(dir, sizeof dir, "%s/%s", sess_root(), to);
+    }
+    for (int k = 0; k < CD_TRACKS; k++) if (!settle(k)) return;
+    busy_note("Saving the session...");
+    mkdirs(sess_root());
+    SessSnap *s = malloc(sizeof *s);
+    if (!s) { toast(1, "Save failed: out of memory"); return; }
+    aud_lock(); sess_snap(&G.eng, s); aud_unlock();
+    int r = sess_write(&G.eng, s, dir, 0);
+    free(s);
+    if (r) { toast(1, "Save failed: %s", r < 0 ? "a loop changed meanwhile, try again" : strerror(r)); return; }
+    snprintf(G.sess_name, sizeof G.sess_name, "%.*s", NP_NAME_MAX, to);
+    toast(0, "Session saved: %s", to);
+    scan_files();
+}
+
+static int session_open(const char *name)
+{
+    for (int k = 0; k < CD_TRACKS; k++) if (!settle(k)) return 0;
+    char dir[700]; snprintf(dir, sizeof dir, "%s/%s", sess_root(), name);
+    busy_note("Opening the session...");
+    SessLoad *l = malloc(sizeof *l);
+    int r = l ? sess_read(&G.eng, dir, l) : ENOMEM;
+    if (r) {
+        toast(1, "Can't open %s: %s", name, r == EINVAL ? "it isn't whole" : strerror(r));
+        free(l);
+        return 0;
+    }
+    int n = l->tracks;
+    G.cap_on = G.copy_k = 0;
+    aud_lock(); sess_put(&G.eng, l); aud_unlock();
+    free(l);
+    if (strcmp(name, SESS_AUTO) && strcmp(name, SESS_LAST)) snprintf(G.sess_name, sizeof G.sess_name, "%.*s", NP_NAME_MAX, name);
+    else G.sess_name[0] = 0;
+    toast(0, "Session %s: %d track%s, START plays", name, n, n == 1 ? "" : "s");
+    return 1;
+}
+
+static int any_take(void) { for (int k = 0; k < CD_TRACKS; k++) if (trk(k)->len > 1) return 1; return 0; }
+
+/* the autosave: twenty seconds after the last one, when something changed and nothing is being recorded. An empty
+ * looper isn't kept, so erasing everything leaves the last one there */
+static void auto_tick(void)
+{
+    Uint32 now = SDL_GetTicks();
+    if ((Sint32)(now - G.auto_next) < 0) return;
+    G.auto_next = now + 1000;
+    if (G.eng.p[P_AUTOSAVE] < 0.5f || !any_take()) return;
+    if (!G.auto_on) {
+        mkdirs(sess_root());
+        G.auto_on = 1;
+        sess_auto_begin(&G.eng, sess_root());
+    }
+    int err; float secs;
+    if (sess_auto_result(&err, &secs)) {
+        if (err > 0) {
+            if (!G.auto_said) toast(1, "Autosave failed: %s", strerror(err));
+            else perf_log("ERROR", "autosave failed: %s", strerror(err));
+            G.auto_said = 1; G.auto_next = now + 60000;
+            return;
+        }
+        if (!err) { perf_log("NOTE", "autosave: the session kept in %.1f s", secs); G.auto_said = 0; }
+        G.auto_next = now + (err ? 5000 : 20000);
+        return;
+    }
+    if (!sess_steady(&G.eng) || !sess_auto_due(&G.eng)) return;
+    static SessSnap s;
+    aud_lock(); sess_snap(&G.eng, &s); aud_unlock();
+    sess_auto_save(&s);
+}
+
+/* closing, the audio stopped: what hasn't been kept yet */
+static void auto_close(void)
+{
+    if (!G.auto_on) return;
+    static SessSnap s;
+    sess_snap(&G.eng, &s);
+    int keep = G.eng.p[P_AUTOSAVE] > 0.5f && sess_any(&s);
+    if (keep) { perf_where("keeping the session"); perf_log("NOTE", "keeping the session"); }
+    sess_auto_end(keep ? &s : NULL);
 }
 
 /* the X/Y mix: each track's gain from the point. Bilinear corner weights,
@@ -1198,6 +1558,17 @@ static void do_action(int act, int k)
         if (t->len > 0 || t->rec_state != ST_IDLE) { eng_erase(&G.eng, k); toast(0, "Track %d erased", k + 1); }
         break;
     case ACT_UNDO: do_undo(k); break;
+    case ACT_REDO: do_redo(k); break;
+    case ACT_CAPTURE: do_capture(k); break;
+    case ACT_MULTIPLY: do_multiply(k); break;
+    case ACT_COPY: do_copy(k); break;
+    case ACT_SWAP_UP: do_swap(k, -1); break;
+    case ACT_SWAP_DOWN: do_swap(k, 1); break;
+    case ACT_TAP: do_tap(); break;
+    case ACT_SCENE_PREV: scene_step(-1); break;
+    case ACT_SCENE_NEXT: scene_step(1); break;
+    case ACT_SCENE: scene_recall(k); break;
+    case ACT_SCENE_SET: scene_store(k); break;
     case ACT_REVERSE: t->p[P_REVERSE] = t->p[P_REVERSE] > 0.5f ? 0.f : 1.f; break;
     case ACT_MUTE: t->p[P_MUTE] = t->p[P_MUTE] > 0.5f ? 0.f : 1.f; toast(0, "Track %d %s", k + 1, t->p[P_MUTE] > 0.5f ? "muted" : "unmuted"); break;
     case ACT_NEXT: G.sel = (G.sel + 1) % CD_TRACKS; break;
@@ -1292,6 +1663,13 @@ static void midi_apply(int i, const MidiMsg *m)
     Bind *b = &G.bind[i];
     int k = g->trk >= 0 ? g->trk : G.sel;
     float v = m->type == MM_PB ? m->val / 16383.f : m->val / 127.f;
+    if (g->kind == MT_PARAM && g->id == P_TEMPO_ON) {
+        /* on takes over the loops' own tempo, as from the buttons */
+        int note = m->type == MM_NOTE, was = G.eng.p[P_TEMPO_ON] > 0.5f, want = note ? !was : v >= 0.5f;
+        if (m->type == MM_NOTE_OFF || want == was) return;
+        if (want) tempo_on(); else G.eng.p[P_TEMPO_ON] = 0;
+        return;
+    }
     int on = m->type == MM_NOTE ? 1 : m->type == MM_NOTE_OFF ? 0 : v >= 0.5f;
     int rise = on && !b->hi;
     b->hi = (uint8_t)on;
@@ -1433,6 +1811,7 @@ static void adjust(int id, int dir)
         v = (float)(((int)*p + dir + n) % n);
     }
     v = clamp_param(id, v);
+    if (id == P_TEMPO_ON && v > 0.5f) { tempo_on(); return; }
     if (id == P_LOOP_START && v > *pp(P_LOOP_END) - 0.001f) v = *pp(P_LOOP_END) - 0.001f;
     if (id == P_LOOP_END && v < *pp(P_LOOP_START) + 0.001f) v = *pp(P_LOOP_START) + 0.001f;
     if (fabsf(v) < 1e-6f) v = 0;
@@ -1499,11 +1878,30 @@ static void press(int a)
         return;
     }
 
-    /* START held: the d-pad's up / down pick the track, as the lanes are stacked (front panel only);
-     * a tap plays / stops them all */
+    /* START held: the d-pad's up / down pick the track, as the lanes are stacked, left / right swap it
+     * with its neighbour; the face buttons and shoulders do what the README's table says; a tap plays / stops them all */
     if (G.held[A_START] && a != A_START && a != A_MENU) {
         G.trig_used[A_START] = 1;
-        if (a == A_UP || a == A_DOWN) do_action(a == A_UP ? ACT_PREV : ACT_NEXT, G.sel);
+        if (a == A_L2 || a == A_R2) G.trig_used[a] = 1;
+        switch (a) {
+        case A_UP: do_action(ACT_PREV, G.sel); break;
+        case A_DOWN: do_action(ACT_NEXT, G.sel); break;
+        case A_LEFT: do_action(ACT_SWAP_UP, G.sel); break;
+        case A_RIGHT: do_action(ACT_SWAP_DOWN, G.sel); break;
+        case A_A: do_action(ACT_CAPTURE, G.sel); break;
+        case A_B: G.b_erased = 1; do_action(ACT_REDO, G.sel); break;   /* (held on, it doesn't erase) */
+        case A_X: do_action(ACT_MULTIPLY, G.sel); break;
+        case A_Y: do_action(ACT_COPY, G.sel); break;
+        case A_L1: do_action(ACT_SCENE_PREV, G.sel); break;
+        case A_R1: do_action(ACT_SCENE_NEXT, G.sel); break;
+        case A_L2: do_action(ACT_TAP, G.sel); break;
+        case A_R2: {
+            /* the mix kept as the next empty scene */
+            int i = 0; while (i < CD_SCENES && G.eng.scene[i].used) i++;
+            if (i < CD_SCENES) scene_store(i); else toast(1, "All %d scenes are taken (MIX page: X keeps the mix over one)", CD_SCENES);
+            break;
+        }
+        }
         return;
     }
 
@@ -1523,6 +1921,20 @@ static void press(int a)
     }
 
     int row = G.page >= PG_MIDI ? 0 : PAGE_ROWS[G.page][G.sel_row[G.page]];
+    if (row <= ROW_SCENE1 && row >= ROW_SCENE4 && (a == A_A || a == A_X || a == A_Y)) {
+        int i = ROW_SCENE1 - row;
+        if (a == A_A) scene_recall(i);
+        else if (a == A_X) scene_store(i);
+        else if (G.eng.scene[i].used) {
+            aud_lock();
+            G.eng.scene[i].used = 0;
+            if (G.eng.scene_req == i) G.eng.scene_req = -1;
+            if (G.eng.scene_cur == i) G.eng.scene_cur = -1;
+            aud_unlock();
+            toast(0, "Scene %d emptied", i + 1);
+        }
+        return;
+    }
     switch (a) {
     case A_MENU: G.running = 0; G.quit_why = "closed with MENU"; break;
     case A_L1: case A_R1: {
@@ -1549,6 +1961,13 @@ static void press(int a)
             int i = G.sel_row[PG_FILES];
             if (i == 0) { if (save_all()) name_open(); }
             else if (i == 1) { if (save_track(G.sel)) name_open(); }
+            else if (i == 2) session_ask();
+            else if (i < FILE_ACT) {
+                if (any_take() && G.del_confirm != 3) {
+                    G.del_confirm = 3; G.confirm_until = now + 2500;
+                    toast(1, "Press A again to open %s (it takes the place of these loops)", G.sess[i - FILE_FIX].name);
+                } else { G.del_confirm = 0; session_open(G.sess[i - FILE_FIX].name); }
+            }
             else load_file(i - FILE_ACT);
         }
         else if (G.page == PG_MIDI) {
@@ -1565,9 +1984,22 @@ static void press(int a)
     case A_X: do_action(ACT_DUB, G.sel); break;
     case A_Y:
         if (G.page == PG_FILES) {
-            int fi = G.sel_row[PG_FILES] - FILE_ACT;
+            int fi = G.sel_row[PG_FILES] - FILE_ACT, si = G.sel_row[PG_FILES] - FILE_FIX;
+            if (si >= 0 && si < G.nsess) {
+                const char *nm = G.sess[si].name;
+                if (!strcmp(nm, SESS_AUTO) && G.auto_on) toast(1, "That is this session's autosave");
+                else if (G.del_confirm != 2) { G.del_confirm = 2; G.confirm_until = now + 2500; toast(1, "Press Y again to delete the session %s", nm); }
+                else {
+                    char p[800]; snprintf(p, sizeof p, "%s/%s", sess_root(), nm);
+                    int e = sess_delete(p);
+                    sync();
+                    if (e) toast(1, "Delete failed: %s", strerror(e)); else toast(0, "Deleted");
+                    G.del_confirm = 0; scan_files();
+                }
+                break;
+            }
             if (fi < 0 || fi >= G.nfiles) break;
-            if (!G.del_confirm) { G.del_confirm = 1; G.confirm_until = now + 2500; toast(1, "Press Y again to delete %s", G.files[fi]); }
+            if (G.del_confirm != 1) { G.del_confirm = 1; G.confirm_until = now + 2500; toast(1, "Press Y again to delete %s", G.files[fi]); }
             else {
                 char p[800]; snprintf(p, sizeof p, "%s/%s", G.rec_dir, G.files[fi]);
                 if (remove(p) == 0) { sync(); toast(0, "Deleted"); } else toast(1, "Delete failed");
@@ -1704,7 +2136,7 @@ static void repeat_tick(void)
     }
     if (G.upd_open || uap_is_open() || uar_page_is_open(&route_page)) return;
     /* hold B for a second: stop and erase the selected track (no new recording) */
-    if (G.held[A_B] && !G.held[A_SEL] && !G.b_erased && (grid_on ? !G.pop : G.page != PG_FILES && G.page != PG_MIDI)
+    if (G.held[A_B] && !G.held[A_SEL] && !G.held[A_START] && !G.b_erased && (grid_on ? !G.pop : G.page != PG_FILES && G.page != PG_MIDI)
         && now - G.held_since[A_B] >= 1000) {
         G.b_erased = 1;
         do_action(ACT_ERASE, G.sel);
@@ -1864,6 +2296,8 @@ static void log_value(int id, float v, char *o, size_t sz)
     case K_SEC: snprintf(o, sz, "%.1f s", v); break;
     case K_ST: snprintf(o, sz, "%+.0f st", v); break;
     case K_CENTS: snprintf(o, sz, "%+.0f ct", v); break;
+    case K_BPM: snprintf(o, sz, "%.1f BPM", v); break;
+    case K_TFILT: snprintf(o, sz, "%+.0f%%", v * 100); break;
     default: snprintf(o, sz, "%g", v); break;
     }
 }
@@ -2325,6 +2759,8 @@ static void value_str(int id, char *o, size_t sz)
         else if (sid == P_SC_EVOLVE) snprintf(o, sz, "%.0f%%  of the steps change each time round", v * 100);
         else if (id == P_MSC_FB && v < 0.005f) snprintf(o, sz, "Off  (cuts up the mix as it is)");
         else if (id == P_MSC_FB) snprintf(o, sz, "%.0f%%  (cuts up its own output too)", v * 100);
+        else if (id == P_GLUE && v < 0.005f) snprintf(o, sz, "Off");
+        else if (id == P_GLUE) snprintf(o, sz, "%.0f%%  (holding %.1f dB now)", v * 100, G.eng.glue.gr);
         else if (id == P_VOLUME && v > 1.001f) snprintf(o, sz, "%.0f%%  (warm soft clip if it would distort)", v * 100);
         else snprintf(o, sz, "%.0f%%", v * 100);
         break;
@@ -2355,6 +2791,14 @@ static void value_str(int id, char *o, size_t sz)
     case K_LOOPPOS: { char t[32]; fmt_time(t, sizeof t, v * trk(G.sel)->len / CD_SR); snprintf(o, sz, "%s  (%.1f%%)", t, v * 100); } break;
     case K_ST: snprintf(o, sz, "%+.0f st  x%.3f", v, eng_rate(trk(G.sel)->p, 0)); break;
     case K_CENTS: snprintf(o, sz, "%+.0f ct", v); break;
+    case K_BPM: snprintf(o, sz, "%.1f BPM  (START+L2 taps it)", v); break;
+    case K_TFILT: {
+        char f[16]; float hz = eng_tfilt_hz(v);
+        if (hz >= 1000.f) snprintf(f, sizeof f, "%.1f kHz", hz / 1000); else snprintf(f, sizeof f, "%.0f Hz", hz);
+        if (fabsf(v) < 0.005f) snprintf(o, sz, "Off  (left: low-pass, right: high-pass)");
+        else snprintf(o, sz, "%s %s", v < 0 ? "LP" : "HP", f);
+        break;
+    }
     case K_DB: snprintf(o, sz, "%.0f dB", v); break;
     case K_GAIN: snprintf(o, sz, "%+.0f dB", v); break;
     case K_MS:
@@ -2363,6 +2807,7 @@ static void value_str(int id, char *o, size_t sz)
         else if (id == P_CLOCK_OFS) snprintf(o, sz, "%+.0f ms%s", v, v == 0 ? "" : v > 0 ? "  (loops earlier)" : "  (loops later)");
         else if (sid == P_SC_ATTACK)
             snprintf(o, sz, "%.0f ms%s", v, v <= 4 ? "  (takes the click off the cuts)" : v <= 20 ? "  (soft cuts)" : "  (each cut swells in)");
+        else if (id == P_GLUE_ATT || id == P_GLUE_REL) snprintf(o, sz, "%.0f ms", v);
         else if (G.eng.p[P_DLY_SYNC] > 0.5f) snprintf(o, sz, "(synced)");
         else snprintf(o, sz, "%.0f ms", v);
         break;
@@ -2607,10 +3052,11 @@ static void draw_lane(int k)
     if (grid_on) well(LANE_X, y, LANE_W, LANE_H, on ? C_PANEL2 : C_PANEL);
     else fill(LANE_X, y, LANE_W, LANE_H, on ? C_PANEL2 : C_PANEL, 255);
     int mid = y + LANE_H / 2;
-    if (t->len > 1) {
+    int tl = t->len;   /* once: the audio thread may finish an erase meanwhile */
+    if (tl > 1) {
         update_peaks(k);
         int ls, le; eng_loop_range(&G.eng, k, &ls, &le);
-        int xs = LANE_X + (int)((long)ls * LANE_W / t->len), xe = LANE_X + (int)((long)le * LANE_W / t->len);
+        int xs = LANE_X + (int)((long)ls * LANE_W / tl), xe = LANE_X + (int)((long)le * LANE_W / tl);
         Uint32 wc = t->rec_state == ST_REC ? C_REC : t->overdub ? C_DUB : t->p[P_MUTE] > 0.5f ? C_DIM : t->playing ? C_WAVE : C_WAVE_OFF;
         for (int c = 0; c < LANE_W; c++) {
             int x = LANE_X + c, h = (int)(sqrtf(G.peak[k][c]) * (LANE_H / 2 - 3));
@@ -2632,14 +3078,14 @@ static void draw_lane(int k)
                 double bar = t->synced && t->cyc_rec > 0 ? t->cyc_rec : 0;
                 int ns = sc_steps(t->p, L, bar, (int)G.eng.p[P_BEATS]);
                 if (ns <= 128)
-                    for (int j = 0; j <= ns; j++) fill(LANE_X + (int)((ls + (double)L * j / ns) * LANE_W / t->len), y + LANE_H - 6, 1, 6, C_ACCENT, 200);
+                    for (int j = 0; j <= ns; j++) fill(LANE_X + (int)((ls + (double)L * j / ns) * LANE_W / tl), y + LANE_H - 6, 1, 6, C_ACCENT, 200);
                 if (t->playing && t->sc_pos_i >= 0) {
-                    int sx = LANE_X + (int)((long)t->sc_pos_i * LANE_W / t->len);
+                    int sx = LANE_X + (int)((long)t->sc_pos_i * LANE_W / tl);
                     fill(sx - 1, y, 3, LANE_H, C_ACCENT, 230);
                 }
             }
             if (t->playing) {
-                int px = LANE_X + (int)((long)t->pos_i * LANE_W / t->len);
+                int px = LANE_X + (int)((long)t->pos_i * LANE_W / tl);
                 fill(px - 1, y, 2, LANE_H, C_TEXT, 230);
             }
         }
@@ -2653,10 +3099,11 @@ static void draw_lane(int k)
             char pn[16];
             if (fabsf(pan) < 0.005f) snprintf(pn, sizeof pn, "C");
             else snprintf(pn, sizeof pn, "%c%.0f", pan < 0 ? 'L' : 'R', fabsf(pan) * 100);
-            char fx[80] = "";
+            char fx[128] = "";
             if (t->p[P_FX_SEND] < 0.005f) snprintf(fx, sizeof fx, "dry  ");
             else if (t->p[P_FX_SEND] < 0.995f) snprintf(fx, sizeof fx, "fx %.0f%%  ", t->p[P_FX_SEND] * 100);
             if (t->p[P_VERB_SEND] > 0.005f) { size_t fl = strlen(fx); snprintf(fx + fl, sizeof fx - fl, "rev %.0f%%  ", t->p[P_VERB_SEND] * 100); }
+            if (t->p[P_EQ_LOW] != 0 || t->p[P_EQ_MID] != 0 || t->p[P_EQ_HIGH] != 0 || t->p[P_TFILT] != 0) { size_t fl = strlen(fx); snprintf(fx + fl, sizeof fx - fl, "eq  "); }
             if (G.xy_on) { size_t fl = strlen(fx); snprintf(fx + fl, sizeof fx - fl, "xy %.0f%%  ", t->xy * 100); }
             if (t->p[P_SC_MODE] >= 0.5f) {
                 static const char *const sn[SC_N] = { "", "shuffle", "stutter", "reverse", "euclid", "scatter", "grain" };
@@ -2674,7 +3121,7 @@ static void draw_lane(int k)
         if (t->rec_state == ST_ARMED) {
             if (!t->arm_sync) m = "Waiting for signal above threshold...";
             else if (G.eng.tr.following && !G.eng.tr.running) m = "Waiting for MIDI clock (Start)...";
-            else m = "Starts on the next bar...";
+            else m = t->counting ? "Counting in..." : "Starts on the next bar...";
         } else if (on) m = "A records here";
         text(LANE_X + 16, mid - 10, C_DIM, 0.9f, m);
     }
@@ -2683,9 +3130,11 @@ static void draw_lane(int k)
 /* the rows that aren't settings: their names, and what they show */
 static const char *row_label(int id)
 {
+    static const char *const sn[CD_SCENES] = { "Scene 1", "Scene 2", "Scene 3", "Scene 4" };
     return id >= 0 ? PD[id].name : id == ROW_IN_DEV ? "Input device" : id == ROW_OUT_DEV ? "Output device"
          : id == ROW_BUFFER ? "Buffer" : id == ROW_LATENCY ? "Latency test" : id == ROW_ROUTING ? "Routing"
-         : id == ROW_FOLDER ? "Save folder" : id == ROW_TEMPO ? "Tempo" : id == ROW_MIDI_DEV ? "MIDI in" : "Diagnostics";
+         : id == ROW_FOLDER ? "Save folder" : id == ROW_TEMPO ? "Tempo" : id == ROW_MIDI_DEV ? "MIDI in"
+         : id <= ROW_SCENE1 && id >= ROW_SCENE4 ? sn[ROW_SCENE1 - id] : "Diagnostics";
 }
 
 static void row_info(int id, char *v, size_t sz, int maxch)
@@ -2718,13 +3167,18 @@ static void row_info(int id, char *v, size_t sz, int maxch)
                  r.need_trk && r.mix_base < 0 ? ", no mix" : "");
         fit(v, sz, t, maxch);
     }
+    else if (id <= ROW_SCENE1 && id >= ROW_SCENE4) {
+        int i = ROW_SCENE1 - id;
+        snprintf(v, sz, "%s", !e->scene[i].used ? "empty: X keeps the mix" : e->scene_req == i ? "on the next bar..."
+                 : e->scene_cur == i ? "last one in  (X, Y)" : "A brings it in");
+    }
     else if (id == ROW_FOLDER) fit(v, sz, G.rec_dir, maxch);
     else if (id == ROW_TEMPO) {
         int nfol, lstate; midi_link_status(&nfol, &lstate);
         if (e->tr.linked) snprintf(v, sz, "a leading Brick (USB link) %.2f BPM, %s", e->tr.bpm, e->tr.running ? "playing" : "stopped");
         else if (e->tr.bpm > 0) snprintf(v, sz, "MIDI clock %.1f BPM, %s%s", e->tr.bpm, e->tr.ext_run ? "playing" : "stopped",
                                          e->tr.following ? "" : "  (not followed)");
-        else if (e->tr.cyc > 0) snprintf(v, sz, "bar %.3f s (first loop)%s", e->tr.cyc / CD_SR,
+        else if (e->tr.cyc > 0) snprintf(v, sz, "bar %.3f s (%s)%s", e->tr.cyc / CD_SR, eng_tempo_bar(e->p) > 0 ? "set tempo" : "first loop",
                                          nfol ? (nfol == 1 ? ", leading a Brick" : ", leading Bricks") : "");
         else snprintf(v, sz, "no bar yet: the first synced loop sets it");
     } else if (id == ROW_MIDI_DEV) {
@@ -2762,6 +3216,9 @@ static void grid_name(int id, char *o, size_t sz)
         { P_SC_MODE, "Mode" }, { P_MSC_MODE, "Mode" }, { P_SC_DIV, "Slice" }, { P_MSC_DIV, "Slice" },
         { P_SC_TRIG, "Picks" }, { P_MSC_TRIG, "Picks" }, { P_SC_BARS, "Length" }, { P_MSC_BARS, "Length" },
         { P_SC_VAR, "Var" }, { P_MSC_VAR, "Var" }, { P_MSC_FB, "Fdbk" },
+        { P_STRETCH, "Pitch by" }, { P_EQ_LOW, "Low" }, { P_EQ_MID, "Mid" }, { P_EQ_HIGH, "High" }, { P_TFILT, "Filter" }, { P_TRES, "Reso" },
+        { P_GLUE_ATT, "Attack" }, { P_GLUE_REL, "Release" }, { P_TEMPO_ON, "Bar" }, { P_TEMPO, "BPM" }, { P_CLICK, "Click" }, { P_CLICK_LVL, "Level" },
+        { P_SCENE_WHEN, "Scenes in" }, { P_CAP_BARS, "Capture bars" },
         { P_BITS, "Bits" }, { P_DOWNS, "Down" }, { P_RESO, "Reso" }, { P_DLY_DRIVE, "Sat" }, { P_DLY_WOW_RATE, "Rate" },
         { P_VERB_PRE, "Pre" }, { P_VERB_DAMP, "Damp" }, { P_VERB_DIFF, "Diff" }, { P_VERB_LOWCUT, "Lo cut" },
         { P_VERB_HICUT, "Hi cut" }, { P_DLY_LOWCUT, "Lo cut" }, { P_DLY_FB, "Fdbk" },
@@ -2782,6 +3239,9 @@ static int grid_off(int id)
     if (sid == P_SC_HITS || sid == P_SC_STEPS || sid == P_SC_ROT) return tp[P_SC_TRIG] < 0.5f;
     if (sid >= 0 && sid != P_SC_MODE) return tp[P_SC_MODE] < 0.5f;
     if (id == P_MSC_FB || id == P_MSC_FREEZE) return G.eng.p[P_MSC_MODE] < 0.5f;
+    if (id == P_TEMPO) return G.eng.p[P_TEMPO_ON] < 0.5f;
+    if (id == P_TRES) return G.eng.trk[G.sel].p[P_TFILT] == 0;
+    if (id == P_GLUE_ATT || id == P_GLUE_REL) return G.eng.p[P_GLUE] < 0.005f;
     if (id == P_CLOCK_START || id == P_IN_DIV) return G.eng.p[P_CLOCK] < 0.5f;     /* no clock followed */
     if (id == P_START_OUT || id == P_OUT_DIV) return G.eng.p[P_CLOCK_OUT] < 0.5f;  /* none sent */
     return 0;
@@ -2802,6 +3262,13 @@ static const char *const *grid_segs(int id, int *n)
     case P_SAVE_FMT: { static const char *const c[] = { "16-bit", "32 float" }; *n = 2; return c; }
     case P_IN_CHAN: { static const char *const c[] = { "Stereo", "Mono", "Left", "Right" }; *n = 4; return c; }
     case P_OUT_MONO: { static const char *const c[] = { "Stereo", "Mono" }; *n = 2; return c; }
+    case P_STRETCH: { static const char *const c[] = { "Tape", "Stretch" }; *n = 2; return c; }
+    case P_TEMPO_ON: { static const char *const c[] = { "Loop", "Set" }; *n = 2; return c; }
+    case P_CLICK: { static const char *const c[] = { "Off", "Rec", "On" }; *n = 3; return c; }
+    case P_COUNT_IN: { static const char *const c[] = { "Off", "1 bar", "2 bars" }; *n = 3; return c; }
+    case P_SCENE_WHEN: { static const char *const c[] = { "Bar", "Now" }; *n = 2; return c; }
+    case P_CAP_BARS: *n = 4; return bars;
+    case P_AUTOSAVE: { static const char *const c[] = { "Off", "On", "Reopen" }; *n = 3; return c; }
     case P_DECAY_MODE: *n = 2; return dec;
     case P_SYNC: *n = 2; return len;
     case P_SC_TRIG: case P_MSC_TRIG: *n = 2; return trig;
@@ -2814,6 +3281,7 @@ static const char *const *grid_segs(int id, int *n)
 static void grid_value(int id, char *o, size_t sz)
 {
     static const char *const verb[] = { "Bloom 1 exact", "Bloom 2 exact", "Bloom 1 adj", "Bloom 2 adj" };
+    if (id == P_TEMPO) { snprintf(o, sz, "%.1f", G.eng.p[P_TEMPO]); return; }
     if (id == P_VERB_TYPE) { snprintf(o, sz, "%s", verb[(int)G.eng.p[P_VERB_TYPE] & 3]); return; }
     if (id == P_DLY_TIME && G.eng.p[P_DLY_SYNC] > 0.5f) { snprintf(o, sz, "sync"); return; }
     if (id == P_DLY_WOW_RATE) { snprintf(o, sz, "%.1fHz", *pp(id)); return; }
@@ -2908,18 +3376,19 @@ static void knob(int cx, int cy, int r, float v, int bip, int n, int off, int li
 }
 
 /* a mini toggle on its nut: lever up (-1), down (1) or in the middle (0) */
-static void toggle(int cx, int cy, int dir)
+static void toggle(int cx, int cy, int dir, float k)
 {
-    disc(cx + 1, cy + 2, 10, tex_disc, 0x55575b, 140);
-    disc(cx, cy, 9.5f, tex_disc, 0x5e6166, 255);
-    disc(cx, cy, 8, tex_disc, 0xd3d5d7, 255);
-    disc(cx, cy, 4, tex_disc, 0x2a2b2e, 255);
-    if (!dir) { disc(cx, cy, 4.6f, tex_disc, 0x4a4c50, 255); disc(cx, cy, 3.8f, tex_disc, 0xf2f2f0, 255); disc(cx - 1, cy - 1, 1.4f, tex_disc, 0xffffff, 255); return; }
-    for (int i = 0; i <= 12; i++) disc(cx, cy + dir * i, 2.9f - i * 0.05f, tex_disc, 0x4a4c50, 255);
-    for (int i = 0; i <= 12; i++) disc(cx, cy + dir * i, 2.2f - i * 0.05f, tex_disc, 0xe2e3e4, 255);
-    disc(cx, cy + dir * 14, 4.0f, tex_disc, 0x4a4c50, 255);
-    disc(cx, cy + dir * 14, 3.3f, tex_disc, 0xf4f4f2, 255);
-    disc(cx - 1, cy + dir * 14 - 1, 1.2f, tex_disc, 0xffffff, 255);
+    disc(cx + 1, cy + 2, 10 * k, tex_disc, 0x55575b, 140);
+    disc(cx, cy, 9.5f * k, tex_disc, 0x5e6166, 255);
+    disc(cx, cy, 8 * k, tex_disc, 0xd3d5d7, 255);
+    disc(cx, cy, 4 * k, tex_disc, 0x2a2b2e, 255);
+    if (!dir) { disc(cx, cy, 4.6f * k, tex_disc, 0x4a4c50, 255); disc(cx, cy, 3.8f * k, tex_disc, 0xf2f2f0, 255); disc(cx - 1, cy - 1, 1.4f * k, tex_disc, 0xffffff, 255); return; }
+    int n = (int)(12 * k), tip = cy + dir * (int)(14 * k);
+    for (int i = 0; i <= n; i++) disc(cx, cy + dir * i, (2.9f - 0.6f * i / n) * k, tex_disc, 0x4a4c50, 255);
+    for (int i = 0; i <= n; i++) disc(cx, cy + dir * i, (2.2f - 0.6f * i / n) * k, tex_disc, 0xe2e3e4, 255);
+    disc(cx, tip, 4.0f * k, tex_disc, 0x4a4c50, 255);
+    disc(cx, tip, 3.3f * k, tex_disc, 0xf4f4f2, 255);
+    disc(cx - 1, tip - 1, 1.2f * k, tex_disc, 0xffffff, 255);
 }
 
 /* 2: a column's main knob, big; 0: a trim, small; else 1 */
@@ -2927,7 +3396,7 @@ static int knob_size(int id)
 {
     switch (id) {
     case P_VOLUME: case P_PITCH: case P_DRIVE: case P_CUTOFF: case P_DLY_MIX: case P_VERB_LEVEL:
-    case P_IN_GAIN: case P_MASTER: case P_SC_AMOUNT: case P_MSC_AMOUNT: case P_FX_SEND: case P_BEATS:
+    case P_IN_GAIN: case P_MASTER: case P_SC_AMOUNT: case P_MSC_AMOUNT: case P_FX_SEND: case P_BEATS: case P_TFILT: case P_GLUE: case P_TEMPO:
         return 2;
     case P_FINE: case P_CLOCK_OFS: case P_DUB_ALIGN: case P_SC_ROT: case P_MSC_ROT: case P_DLY_WOW_RATE:
     case P_THRESH: case P_IN_DIV: case P_OUT_DIV: case P_SC_VAR: case P_MSC_VAR: case P_DOWNS: case P_RESO:
@@ -2938,124 +3407,129 @@ static int knob_size(int id)
 
 /* a control on the plate: its name stamped, a knob or a toggle to work it, and what it's
  * set to on tape; the selected one ringed in orange */
+#define CELL_T 0.95f                       /* its text */
+#define CELL_LH ((int)(FONT_CH * CELL_T))  /* ... a line of it */
+
+static float cell_fit(const char *s, int room, int sp)
+{
+    float ts = CELL_T;
+    while (ts > 0.6f && stamp_w(s, ts, sp) > room) ts -= 0.05f;
+    return ts;
+}
+
 static void grid_cell(int x, int y, int w, int h, int id, int on)
 {
     if (on) {
         disc(x + w / 2, y + h / 2, w * 0.5f, tex_glow, C_ACCENT, 26);
-        fill(x - 2, y - 2, w + 4, 2, C_ACCENT, 255); fill(x - 2, y + h, w + 4, 2, C_ACCENT, 255);
-        fill(x - 2, y, 2, h, C_ACCENT, 255); fill(x + w, y, 2, h, C_ACCENT, 255);
+        fill(x - 3, y - 3, w + 6, 3, C_ACCENT, 255); fill(x - 3, y + h, w + 6, 3, C_ACCENT, 255);
+        fill(x - 3, y, 3, h, C_ACCENT, 255); fill(x + w, y, 3, h, C_ACCENT, 255);
     }
     if (id < 0) {
-        /* a device, folder or what's going on: words, not a control */
-        int sel = id == ROW_IN_DEV || id == ROW_OUT_DEV || (G.bio && (id == ROW_BUFFER || id == ROW_LATENCY || id == ROW_ROUTING));
-        char v[300]; int maxch = (int)((w - 28) / (FONT_CW * 0.62f));
+        /* a scene, device, folder or what's going on: words, not a control */
+        int sel = id == ROW_IN_DEV || id == ROW_OUT_DEV || (G.bio && (id == ROW_BUFFER || id == ROW_LATENCY || id == ROW_ROUTING)), sc = id <= ROW_SCENE1 && id >= ROW_SCENE4;
+        char v[300]; int maxch = (int)((w - 24) / (FONT_CW * 0.9f));
         row_info(id, v, sizeof v, maxch);
         if ((int)strlen(v) > maxch) { char t[300]; fit(t, sizeof t, v, maxch); snprintf(v, sizeof v, "%s", t); }
-        stamp(x + 10, y + 4, 0.7f, 1, row_label(id));
-        if (sel) stamp(x + w - 10 - stamp_w("< >", 0.6f, 0), y + 6, 0.6f, 0, "< >");
-        int tw = (int)(strlen(v) * FONT_CW * 0.62f);
-        fill(x + 8, y + h - 21, tw + 8, (int)(FONT_CH * 0.62f) + 2, 0x101114, 255);
-        text(x + 12, y + h - 20, on && sel ? C_ACCENT : sel ? C_TEXT : C_DIM, 0.62f, v);
+        stamp(x + 10, y + 8, cell_fit(row_label(id), w - (sel ? 60 : 20), 1), 1, row_label(id));
+        if (sel) stamp(x + w - 10 - stamp_w("< >", 0.9f, 0), y + 8, 0.9f, 0, "< >");
+        if (sc) lamp(x + w - 22, y + 20, 8, G.eng.scene_cur == ROW_SCENE1 - id ? C_ACCENT : C_PLAY, G.eng.scene[ROW_SCENE1 - id].used);
+        int ty = y + 14 + CELL_LH;
+        fill(x + 8, ty, (int)(strlen(v) * FONT_CW * 0.9f) + 8, (int)(FONT_CH * 0.9f) + 4, 0x101114, 255);
+        text(x + 12, ty + 2, on && (sel || sc) ? C_ACCENT : C_TEXT, 0.9f, v);
         return;
     }
+    /* the value on tape, the control as big as the room allows, its name stamped under it, as on the pedals */
     const ParamDesc *d = &PD[id];
     int off = grid_off(id);
     char nm[48], v[64]; grid_name(id, nm, sizeof nm);
     Uint32 ink = off ? INK_OFF : INK, vc = off ? C_DIM : on ? C_ACCENT : C_TEXT;
-    int narrow = w < 160, pad = narrow ? 7 : 10;
-    float ts = narrow ? 0.62f : 0.7f;
-    int lx = x + pad, ly = y + 4, vy = y + h - 19;
-    float val = *pp(id);
+    float val = *pp(id), ts = cell_fit(nm, w - 6, 1);
     int nseg = 0; const char *const *seg = d->kind == K_ENUM ? grid_segs(id, &nseg) : NULL;
-    int tall = h >= 76;   /* room for a knob or a toggle with its name stamped under it, as on the pedals */
-    if (tall) { ts = 0.62f; int lw = stamp_w(nm, ts, 1); stamp_ink(x + (w - lw) / 2, y + h - 17, ink, ts, 1, nm); vy = y + 1; }
-    else stamp_ink(lx, ly, ink, ts, 1, nm);
+    int vy = y + 4, cx = x + w / 2, cy = y + 4 + CELL_LH + (h - 8 - 2 * CELL_LH) / 2, room = h - 12 - 2 * CELL_LH;
+    stamp_ink(x + (w - stamp_w(nm, ts, 1)) / 2, y + h - CELL_LH - 2, ink, ts, 1, nm);
     int onoff = d->kind == K_ENUM && d->labels == L_ONOFF;
     if (onoff || (seg && nseg <= 3)) {
         /* a toggle: up for on (or the first choice), down for off (or the last), the middle
          * for the one between; its positions stamped beside it */
         int n = onoff ? 2 : nseg, idx = onoff ? (val > 0.5f ? 0 : 1) : (int)(val + 0.5f);
-        int cx = tall ? x + w / 2 : x + w - pad - 24, cy = tall ? y + 19 + (h - 38) / 2 : y + h / 2 + 1;
-
-        toggle(cx, cy, n == 3 && idx == 1 ? 0 : idx == 0 ? -1 : 1);
+        float k = room / 40.f; if (k > 2.2f) k = 2.2f;
+        toggle(cx, cy, n == 3 && idx == 1 ? 0 : idx == 0 ? -1 : 1, k);
         for (int i = 0; i < n; i++) {
             char m[4];
             if (onoff) snprintf(m, sizeof m, "%s", i ? "0" : "1");
-            else snprintf(m, sizeof m, "%.*s", isdigit((unsigned char)seg[i][0]) ? 2 : 1, seg[i]);
-            int top = tall ? cy - 22 : y + 2, bot = tall ? cy + 10 : y + h - 15;
-            int my = n == 3 ? (i == 0 ? top : i == 1 ? cy - 7 : bot) : (i == 0 ? top : bot);
-            stamp_ink(cx + 13, my, ink, 0.55f, 0, m);
+            else snprintf(m, sizeof m, "%.1s", seg[i]);
+            int my = cy + (n == 3 ? i - 1 : i ? 1 : -1) * (int)(14 * k) - (int)(FONT_CH * 0.4f);
+            stamp_ink(cx + (int)(14 * k), my, ink, 0.8f, 0, m);
         }
         const char *sv = onoff ? (val > 0.5f ? "ON" : "OFF") : seg[idx < 0 ? 0 : idx >= nseg ? nseg - 1 : idx];
-        int lxx = tall ? x + (w - (onoff ? 16 + stamp_w(sv, 0.55f, 1) : (int)(strlen(sv) * FONT_CW * ts) + 8)) / 2 : lx;
         if (onoff) {
             /* and its lamp */
-            lamp(lxx + 6, vy + 7, 5, on ? C_ACCENT : C_PLAY, val > 0.5f && !off);
-            stamp_ink(lxx + 16, vy + 1, ink, 0.55f, 1, sv);
-        } else tape_l(lxx, vy, vc, ts, sv, tall ? w - 2 * pad : cx - 14 - lx);
+            int lx = x + (w - 24 - stamp_w(sv, CELL_T, 1)) / 2;
+            lamp(lx + 8, vy + 11, 7, on ? C_ACCENT : C_PLAY, val > 0.5f && !off);
+            stamp_ink(lx + 24, vy, ink, CELL_T, 1, sv);
+        } else {
+            float sc = cell_fit(sv, w - 12, 0);
+            tape_l(x + (w - (int)(strlen(sv) * FONT_CW * sc) - 8) / 2, vy, vc, sc, sv, w - 2);
+        }
         return;
     }
-    /* a knob: a selector for a list of choices, else a pot (from the middle when it goes either way) */
-    /* in three sizes, as on the pedals: the big one for what a column is mostly for, the small
-     * ones for trims */
-    int size = knob_size(id), kr, cx, cy, n = 0;
-    if (tall) {
-        /* the value on tape over it, the name under it */
-        /* as big as the room between the tape and the name allows, nub and all */
-        int big = (int)(((h - 38) / 2) / 1.27f), wr = (int)((w / 2 - 6) / 1.3f); if (big > wr) big = wr; if (big > 44) big = 44;
-        kr = size == 2 ? big : size == 1 ? big * 4 / 5 : big * 3 / 5; if (kr < 9) kr = 9;
-        cx = x + w / 2; cy = y + 19 + (h - 38) / 2;
-    } else {
-        int big = (int)((h / 2 + 1) / 1.3f);
-        kr = size == 2 ? big : size == 1 ? big * 5 / 6 : big * 2 / 3; if (kr < 8) kr = 8;
-        cx = x + w - pad - (int)(big * 1.15f); cy = y + h / 2 + 1;
-    }
+    /* a knob: a selector for a list of choices, else a pot (from the middle when it goes either way).
+     * In three sizes, as on the pedals: the big one for what a column is mostly for, the small ones for trims */
+    int size = knob_size(id), n = 0, big = (int)(room / 2 / 1.27f), wr = (int)((w / 2 - 6) / 1.3f);
+    if (big > wr) big = wr;
+    if (big > 54) big = 54;
+    int kr = size == 2 ? big : size == 1 ? big * 9 / 10 : big * 3 / 4;
     float t = (val - d->min) / (d->max - d->min); t = t < 0 ? 0 : t > 1 ? 1 : t;
     if (d->kind == K_ENUM) { n = (int)(d->max - d->min) + 1; if (n > 12) n = 0; t = n > 1 ? (float)(int)(val - d->min + 0.5f) / (n - 1) : 0; }
-    knob(cx, cy, kr, t, d->min < 0 && d->max > 0, n, off, size == 2);
+    knob(cx, cy, kr, t, d->min < 0 && d->max > 0, n, off, size > 0);
     if (seg) snprintf(v, sizeof v, "%s", seg[(int)(val + 0.5f) < nseg ? (int)(val + 0.5f) : 0]);
     else grid_value(id, v, sizeof v);
-    if (tall) {
-        float sc = (int)(strlen(v) * FONT_CW * 0.6f) + 8 <= w - 8 ? 0.6f : 0.55f;
-        tape_l(x + (w - (int)(strlen(v) * FONT_CW * sc) - 8) / 2, vy, vc, sc, v, w - 4);
-    } else tape_l(lx, vy, vc, ts, v, cx - (int)(kr * 1.3f) - 4 - lx);
+    float sc = cell_fit(v, w - 12, 0);
+    tape_l(x + (w - (int)(strlen(v) * FONT_CW * sc) - 8) / 2, vy, vc, sc, v, w - 2);
 }
 
-/* a one-screen page's columns, and the most rows in one */
-static void grid_dims(int pg, int *ncol, int *maxr)
-{
-    int r = 0; *ncol = 0; *maxr = 0;
-    for (int i = 0; GRID[pg][i] != ROW_END; i++) {
-        int id = GRID[pg][i];
-        if (id <= GCOL(0)) { ++*ncol; r = 0; continue; }
-        if (id == GPAIR) i += 2;
-        if (++r > *maxr) *maxr = r;
-    }
-}
-
+/* a one-screen page: its columns, on one screen or two (GBREAK), the one with the selected control showing */
 static void draw_grid(int x0, int w, int y0, int y1)
 {
     int pg = G.page, cur = PAGE_ROWS[pg][G.sel_row[pg]];
-    int ncol, maxr; grid_dims(pg, &ncol, &maxr);
-    int gap = 8, cw = (w - (ncol - 1) * gap) / ncol, th = 24;
-    int rh = (y1 - y0 - th) / (maxr ? maxr : 1); if (rh > 110) rh = 110;   /* fewer rows: taller cells, bigger knobs */
-    int c = -1, r = 0;
-    for (int i = 0; GRID[pg][i] != ROW_END; i++) {
-        int id = GRID[pg][i], x = x0 + c * (cw + gap), y = y0 + th + r * rh;
+    const int *g = GRID[pg];
+    int brk = -1, end = 0, first = 0, last;
+    for (; g[end] != ROW_END; end++) if (g[end] == GBREAK) brk = end;
+    last = end;
+    if (brk >= 0) {
+        int two = 0;
+        for (int i = brk; i < end; i++) two |= g[i] == cur;
+        if (two) first = brk + 1; else last = brk;
+        /* what the other screen has, along the bottom */
+        char m[120]; snprintf(m, sizeof m, "%s", two ? "UP:" : "DOWN:");
+        for (int i = two ? 0 : brk; i < (two ? brk : end); i++)
+            if (g[i] <= GCOL(0)) { char t[48]; snprintf(t, sizeof t, GRID_TITLE[GCOL(0) - g[i]], G.sel + 1); size_t l = strlen(m); snprintf(m + l, sizeof m - l, "  %s", t); }
+        float ts = 0.8f; while (ts > 0.6f && stamp_w(m, ts, 1) > w - 60) ts -= 0.05f;
+        y1 -= 28;
+        stamp(x0 + 2, y1 + 5, ts, 1, m);
+        lamp(x0 + w - 34, y1 + 14, 6, C_ACCENT, !two); lamp(x0 + w - 12, y1 + 14, 6, C_ACCENT, two);
+    }
+    int ncol = 0;
+    for (int i = first; i < last; i++) ncol += g[i] <= GCOL(0);
+    int gap = 12, cw = (w - (ncol - 1) * gap) / (ncol ? ncol : 1), th = 34, c = -1, r = 0, rh = 0;
+    for (int i = first; i < last; i++) {
+        int id = g[i], x = x0 + c * (cw + gap), y = y0 + th + r * rh;
         if (id <= GCOL(0)) {
             c++; r = 0; x += cw + gap;
+            int rows = 0;
+            for (int j = i + 1; j < last && g[j] > GCOL(0); j++) { rows++; if (g[j] == GPAIR) j += 2; }
+            rh = (y1 - y0 - th) / (rows < 3 ? 3 : rows);
             char t[48]; snprintf(t, sizeof t, GRID_TITLE[GCOL(0) - id], G.sel + 1);
-            int sp = stamp_w(t, 0.7f, 2) <= cw - 4 ? 2 : stamp_w(t, 0.7f, 1) <= cw - 4 ? 1 : 0;
-            stamp(x + 2, y0 + 3, sp ? 0.7f : 0.62f, sp, t);
-            fill(x, y0 + th - 6, cw, 1, INK, 110);
-            fill(x, y0 + th - 5, cw, 1, INK_LIGHT, 150);
+            stamp(x + 2, y0 + 1, cell_fit(t, cw - 4, 2), 2, t);
+            fill(x, y0 + th - 9, cw, 1, INK, 110);
+            fill(x, y0 + th - 8, cw, 1, INK_LIGHT, 150);
             continue;
         }
         if (id == GPAIR) {
-            int a = GRID[pg][++i], b = GRID[pg][++i], hw = (cw - 4) / 2;
-            grid_cell(x, y, hw, rh - 4, a, a == cur);
-            grid_cell(x + cw - hw, y, hw, rh - 4, b, b == cur);
-        } else grid_cell(x, y, cw, rh - 4, id, id == cur);
+            int a = g[++i], b = g[++i], hw = (cw - 6) / 2;
+            grid_cell(x + 2, y, hw - 2, rh - 8, a, a == cur);
+            grid_cell(x + cw - hw, y, hw - 2, rh - 8, b, b == cur);
+        } else grid_cell(x + 2, y, cw - 4, rh - 8, id, id == cur);
         r++;
     }
 }
@@ -3188,6 +3662,11 @@ static void draw(void)
         } else if (e->tr.cyc > 0) snprintf(tb, sizeof tb, "bar %.2f s (first loop)%s", e->tr.cyc / CD_SR,
                                            nfol ? "  LEADING" : "");
         else snprintf(tb, sizeof tb, "first loop sets the bar");
+        if (!e->tr.following && eng_tempo_bar(e->p) > 0) snprintf(tb, sizeof tb, "%.1f BPM%s", e->p[P_TEMPO], nfol ? "  LEADING" : "");
+        if (e->scene_req >= 0 || e->scene_cur >= 0) {
+            size_t tl = strlen(tb);
+            snprintf(tb + tl, sizeof tb - tl, "  SCENE %d%s", (e->scene_req >= 0 ? e->scene_req : e->scene_cur) + 1, e->scene_req >= 0 ? "..." : "");
+        }
         if (grid_on) tape_l(316 + shown * 17 + 4, 15, e->tr.running ? C_TEXT : C_DIM, 0.75f, tb, 716 - (316 + shown * 17 + 4));
         else text(316 + shown * 18 + 8, 16, e->tr.running ? C_TEXT : C_DIM, 0.9f, tb);
     }
@@ -3255,25 +3734,24 @@ static void draw(void)
         else fill(POP_X, POP_Y, POP_W, POP_H, ALU, 255);
         lx = POP_X + 8; lw = POP_W - 16;
     }
-    int ty = grid_on ? POP_Y + 6 : 384, tbh = grid_on ? 30 : 38;
+    int ty = grid_on ? POP_Y + 6 : 384, tbh = grid_on ? 36 : 38;
     for (int i = 0; (!grid_on || shown) && i < PG_N; i++) {
-        int tw0 = grid_on ? lw / PG_N : 136, x = grid_on ? lx + i * tw0 : 16 + i * 142, on = i == G.page;
+        int tw0 = grid_on ? lw / PG_N : 120, x = grid_on ? lx + i * tw0 : 16 + i * 125, on = i == G.page;
         char nmt[24];
         if (i == PG_TRACK) snprintf(nmt, sizeof nmt, "TRACK %d", G.sel + 1);
         else if (i == PG_SEQ) snprintf(nmt, sizeof nmt, "SEQ %d", G.sel + 1);
-        else snprintf(nmt, sizeof nmt, "%s", i == PG_FILES && grid_on ? "SAVE/FILES" : PAGE_NAME[i]);
+        else snprintf(nmt, sizeof nmt, "%s", PAGE_NAME[i]);
         if (grid_on) {
             /* stamped, a lamp beside each: lit on the page you're on */
-            float ts = 0.8f; int sp = 2;
-            if (stamp_w(nmt, ts, sp) > tw0 - 22) { ts = 0.7f; sp = 1; }
+            float ts = 0.95f; int sp = 1;
             int tw = stamp_w(nmt, ts, sp), tx = x + (tw0 - tw - 18) / 2 + 18;
             lamp(tx - 13, ty + tbh / 2, 4, C_ACCENT, on);
             stamp(tx, ty + (tbh - (int)(FONT_CH * ts)) / 2, ts, sp, nmt);
             continue;
         }
-        fill(x, ty, 136, tbh, on ? C_PANEL2 : C_PANEL, 255);
-        if (on) fill(x, ty + tbh - 4, 136, 4, C_ACCENT, 255);
-        text(x + (136 - (int)strlen(nmt) * FONT_CW) / 2, ty + (tbh - FONT_CH) / 2 - 1, on ? C_TEXT : C_DIM, 1.f, nmt);
+        fill(x, ty, 120, tbh, on ? C_PANEL2 : C_PANEL, 255);
+        if (on) fill(x, ty + tbh - 4, 120, 4, C_ACCENT, 255);
+        text(x + (120 - (int)strlen(nmt) * FONT_CW) / 2, ty + (tbh - FONT_CH) / 2 - 1, on ? C_TEXT : C_DIM, 1.f, nmt);
     }
     if (grid_on && shown) { fill(lx, ty + tbh + 1, lw, 1, INK, 110); fill(lx, ty + tbh + 2, lw, 1, INK_LIGHT, 150); }
     if (grid) draw_grid(lx, lw, ty + tbh + 8, POP_Y + POP_H - 6);
@@ -3284,29 +3762,39 @@ static void draw(void)
     if (lst) {
         /* titled like the other pages' columns, in cells */
         int hy = ty + tbh + 8;
-        if (G.page == PG_MIDI) { stamp(lx + 2, hy + 2, 0.7f, 2, "CONTROL"); stamp(lx + 586, hy + 2, 0.7f, 2, "MIDI"); }
-        else { char t[600]; snprintf(t, sizeof t, "SAVE  /  RECORDINGS  in %s", G.rec_dir); char tf[90]; fit(tf, sizeof tf, t, 70);
-               stamp(lx + 2, hy + 2, 0.7f, 1, tf); stamp(lx + lw - 2 - stamp_w("SIZE", 0.7f, 2), hy + 2, 0.7f, 2, "SIZE"); }
-        y0 = hy + 24; rh = 34;
+        if (G.page == PG_MIDI) { stamp(lx + 2, hy + 2, 0.95f, 2, "CONTROL"); stamp(lx + 586, hy + 2, 0.95f, 2, "MIDI"); }
+        else { char t[600]; snprintf(t, sizeof t, "SAVE  /  RECORDINGS  in %s", G.rec_dir); char tf[90]; fit(tf, sizeof tf, t, 66);
+               stamp(lx + 2, hy + 2, 0.95f, 1, tf); stamp(lx + lw - 2 - stamp_w("SIZE", 0.95f, 2), hy + 2, 0.95f, 2, "SIZE"); }
+        y0 = hy + 32; rh = 42;
         G.rows_vis = (POP_Y + POP_H - 6 - y0) / rh;
     } else G.rows_vis = ROWS_VISIBLE;
     if (G.sel_row[G.page] >= G.scroll[G.page] + G.rows_vis) G.scroll[G.page] = G.sel_row[G.page] - G.rows_vis + 1;
     int sc0 = G.scroll[G.page];
     if (shown && G.page == PG_FILES && !G.nfiles && sc0 + G.rows_vis > FILE_ACT)
-        textf(lx + 16, y0 + (FILE_ACT - sc0) * rh + 6, grid_on ? INK : C_DIM, 0.8f, "No recordings yet in %s", G.rec_dir);
+        textf(lx + 16, y0 + (FILE_ACT - sc0) * rh + 6, grid_on ? INK : C_DIM, 1.f, "No recordings yet in %s", G.rec_dir);
     for (int k = 0; shown && !grid && k < G.rows_vis && sc0 + k < n; k++) {
         int i = sc0 + k, y = y0 + k * rh, on = i == G.sel_row[G.page];
-        float ts = lst ? 0.8f : 1.f;
+        float ts = 1.f;
         int tyo = lst ? 6 : 4;
         if (lst) { well(lx, y, lw - 6, rh - 6, on ? C_PANEL2 : C_PANEL); if (on) fill(lx, y, 4, rh - 6, C_ACCENT, 255); }
         else if (on) { fill(16, y, 992, rh - 4, C_PANEL2, 255); fill(16, y, 5, rh - 4, C_ACCENT, 255); }
         char v[300], nm2[120];
         if (G.page == PG_FILES && i < FILE_ACT) {
+            if (i >= FILE_FIX) {
+                const SessInfo *si = &G.sess[i - FILE_FIX];
+                char when[32]; struct tm tmv; localtime_r(&si->mtime, &tmv); strftime(when, sizeof when, "%d %b %H:%M", &tmv);
+                snprintf(nm2, sizeof nm2, "Session %s%s", si->name, !strcmp(si->name, SESS_AUTO) ? "  (kept as you play)" : !strcmp(si->name, SESS_LAST) ? "  (the time before)" : "");
+                text(lx + 16, y + tyo, on ? C_ACCENT : C_PLAY, ts, nm2);
+                snprintf(v, sizeof v, "%d track%s  %s", si->tracks, si->tracks == 1 ? "" : "s", when);
+                text_right(lx + lw - 24, y + tyo, C_DIM, ts, v);
+                continue;
+            }
             /* saving, from here as with SELECT + START / SELECT + A */
             if (i == 0) snprintf(nm2, sizeof nm2, "Save the mix + every track");
+            else if (i == 2) snprintf(nm2, sizeof nm2, "Save the session (loops, mix, scenes)");
             else snprintf(nm2, sizeof nm2, "Save track %d (its window)", G.sel + 1);
             text(lx + 16, y + tyo, on ? C_ACCENT : C_TEXT, ts, nm2);
-            text_right(lx + lw - 24, y + tyo, C_DIM, ts, i == 0 ? "A  (or SELECT+START)" : "A  (or SELECT+A)");
+            text_right(lx + lw - 24, y + tyo, C_DIM, ts, i == 0 ? "A  (or SELECT+START)" : i == 2 ? "A" : "A  (or SELECT+A)");
             continue;
         }
         if (G.page == PG_FILES) {
@@ -3362,22 +3850,25 @@ static void draw(void)
         : shown && G.page == PG_MIDI ? (grid_on ? "A learn (move a knob / hit a pad)   Y unmap   B cancel / close   L1/R1 pop-up"
                                                 : "A learn (move a knob / hit a pad)   Y unmap   B cancel   L1/R1 tab")
         : G.held[A_SEL] ? "SEL+ START save  A trk  B undo  X erase  Y resamp  L2 mute  R2 all  UP fx  DN rev  RT xy  L1 scatter  R1 next"
-                        : G.held[A_START] ? "START+ UP/DOWN track   (tap START: play / stop all)"
+                        : G.held[A_START] ? "START+ A capture  B redo  X double  Y copy  L/R swap  L1/R1 scene  R2 keep scene  L2 tap  UP/DN track"
                         : grid_on ? (G.screen ? "A rec  B play  X dub  Y rev  UP/DN track  L1/R1 loops  tap SELECT: scatter settings"
                                               : "A rec  B play (hold: erase)  X dub  Y rev  UP/DN track  L1/R1 SEQ  tap SELECT: settings")
                         : "A rec  B play (hold: erase)  X dub  Y rev  START+UP/DN track  START all  hold SELECT / MENU";
-    if (grid && !G.held[A_SEL]) {
+    if (grid && !G.held[A_SEL] && !G.held[A_START]) {
         /* the selected control in full, and how to work the page */
         int id = PAGE_ROWS[G.page][G.sel_row[G.page]];
         char v[300];
         if (id >= 0) value_str(id, v, sizeof v); else row_info(id, v, sizeof v, 80);
-        int nw = text(16, 736, C_TEXT, 0.9f, row_label(id));
-        char vf[100]; fit(vf, sizeof vf, v, 50);
-        text(16 + nw + 16, 736, C_ACCENT, 0.9f, vf);
-        text_right(1008, 739, C_DIM, 0.75f, "UP/DN move  L/R set  L1/R1 pop-up  B close");
+        int nw = text(16, 734, C_TEXT, 1.f, row_label(id));
+        char vf[100]; fit(vf, sizeof vf, v, (1000 - 16 - nw - 16) / FONT_CW);
+        nw += 32 + text(16 + nw + 16, 734, C_ACCENT, 1.f, vf);
+        /* how to work the page, where the value leaves room for it */
+        const char *how = id <= ROW_SCENE1 && id >= ROW_SCENE4 ? "A bring in  X keep the mix here  Y empty  B close" : "UP/DN move  L/R set  L1/R1 pop-up  B close";
+        for (int k = 0; k < 2; k++, how = "B close")
+            if (nw + 24 + (int)(strlen(how) * FONT_CW * 0.8f) < 1008) { text_right(1008, 737, C_DIM, 0.8f, how); break; }
     } else
     {
-        int small = G.held[A_SEL] && (G.page < PG_MIDI || !shown);
+        int small = (G.held[A_SEL] || G.held[A_START]) && (G.page < PG_MIDI || !shown);
         text(16, 736 + (small ? 3 : 0), C_DIM, small ? 0.75f : grid_on && !shown ? 0.8f : 0.9f, hint);
     }
 
@@ -3405,7 +3896,7 @@ static void draw(void)
     if (now < G.toast_until) {
         int w = (int)strlen(G.toast) * FONT_CW + 40; if (w > 980) w = 980;
         int x = (SW - w) / 2;
-        int y = grid_on ? 150 : 290;
+        int y = grid_on ? (G.pop ? POP_Y + POP_H - 50 : 150) : 290;   /* (off the controls) */
         fill(x, y, w, 44, C_BG, 235);
         fill(x, y, 4, 44, G.toast_bad ? C_REC : C_ACCENT, 255);
         char t[90]; fit(t, sizeof t, G.toast, 78);
@@ -3437,7 +3928,9 @@ static void tick_ui(void)
     if (uap_menu_tick(SDL_GetTicks()) == UAP_MENU_OPEN && !G.bio) { uap_open(0); toast(1, "The audio pop-up needs brickio"); }
     midi_tick();
     sticks_tick();
+    capture_tick();
     eng_ui_tick(&G.eng);
+    auto_tick();
     if (G.bio) bio_tick();
     log_watch();
     perf_tick();
@@ -3528,6 +4021,14 @@ static int selftest(const char *shot_dir)
     SHOT("shot_sync");
     G.page = PG_IO; G.sel_row[PG_IO] = 0; WAITMS(100);
     SHOT("shot_io");
+    if (grid_on)
+        for (int pg = PG_TRACK; pg <= PG_IO; pg++) {   /* the second screens: reached by going on down */
+            static const char *const sn[] = { "shot_track2", "shot_seq2", "shot_fx2", NULL, "shot_sync2", "shot_io2" };
+            if (!sn[pg]) continue;
+            G.page = pg; G.sel_row[pg] = page_count(pg) - 1; WAITMS(60); SHOT(sn[pg]);
+            move_sel(1); CHECK(G.sel_row[pg] == 0 || (pg == PG_SEQ && !grid_on), "DOWN past the last control: the page's first again");
+            if (pg == PG_SEQ) { WAITMS(60); SHOT("shot_seq1"); }
+        }
     G.sel = 0; G.page = PG_FX;
 
     /* X/Y mix: SELECT + right, the point in track 1's corner, then off again */
@@ -3616,6 +4117,99 @@ static int selftest(const char *shot_dir)
     CHECK(trk(3)->len == 0 && !trk(3)->playing && trk(3)->rec_state == ST_IDLE, "erase empties track 4 without recording");
     do_undo(3);
     CHECK(trk(3)->len == kept, "undo brings it back");
+
+    /* START held: redo, twice as long, copy, swap, capture, scenes; the sessions; a set tempo */
+#define COMBO(b) do { set_held(A_START, 1); set_held(b, 1); set_held(b, 0); set_held(A_START, 0); WAITMS(60); } while (0)
+    {
+        G.sel = 3; G.pop = 0;
+        /* swapped while a capture waits: it still goes into the track it was for */
+        G.cap_on = 1; G.cap.trk = 0; G.cap.end = UINT64_MAX; G.cap_to = 0; do_swap(0, 1);
+        CHECK(G.cap_to == 1 && G.cap.trk == 0, "swapped with a capture waiting: it goes with the track, from the input it was played on");
+        do_swap(1, -1); CHECK(G.cap_to == 0, "... and back"); G.cap_on = 0; G.sel = 3;
+        /* a set tempo from a MIDI pad: the loops' own; not while a first loop sets the bar */
+        {
+            int ti = -1; float bpm0 = e->p[P_TEMPO];
+            for (int i = 0; i < G.ntg; i++) if (G.tg[i].kind == MT_PARAM && G.tg[i].id == P_TEMPO_ON) ti = i;
+            MidiMsg pad; memset(&pad, 0, sizeof pad); pad.type = MM_NOTE; pad.val = 100;
+            CHECK(ti >= 0, "the set tempo has a MIDI target");
+            if (ti >= 0) {
+                aud_lock();
+                int rs = trk(3)->rec_state, rf = trk(3)->rec_first;
+                trk(3)->rec_state = ST_REC; trk(3)->rec_first = 1;
+                midi_apply(ti, &pad); int refused = e->p[P_TEMPO_ON] < 0.5f;
+                trk(3)->rec_state = rs; trk(3)->rec_first = rf;
+                e->p[P_TEMPO] = 120; midi_apply(ti, &pad);
+                float want = 60.f * CD_SR * (int)e->p[P_BEATS] / (float)e->tr.cyc, got = e->p[P_TEMPO]; int on = e->p[P_TEMPO_ON] > 0.5f;
+                midi_apply(ti, &pad); int off = e->p[P_TEMPO_ON] < 0.5f;
+                e->p[P_TEMPO] = bpm0;
+                aud_unlock();
+                CHECK(refused, "a set tempo is refused while a first loop records");
+                CHECK(on && fabsf(got - want) < 0.1f && off, "a set tempo from a MIDI pad starts at the loops' own, and goes off again");
+            }
+        }
+        COMBO(A_X); do_undo(3);   /* (a doubling to redo, not the erase) */
+        set_held(A_START, 1); set_held(A_B, 1); G.held_since[A_B] -= 1500; WAITMS(60); set_held(A_START, 0); WAITMS(60);
+        CHECK(trk(3)->len > kept, "START + B held on, START let go first: it doesn't erase"); set_held(A_B, 0);
+        do_action(ACT_ERASE, 3); WAITMS(200); do_undo(3); COMBO(A_B); WAITMS(200);
+        CHECK(trk(3)->len == 0, "START + B: redo erases it again");
+        G.sel = 0;
+        int ls0, le0; eng_loop_range(e, 0, &ls0, &le0); eng_loop_range(e, 0, &ls, &le);
+        double c0 = t1->cycles;
+        COMBO(A_X); eng_loop_range(e, 0, &ls, &le);
+        CHECK(abs((le - ls) - 2 * (le0 - ls0)) < 2 && t1->cycles == 2 * c0 && t1->playing, "START + X: track 1 twice as long, playing on");
+        do_undo(0); eng_loop_range(e, 0, &ls, &le);
+        CHECK(le - ls == le0 - ls0, "... undone");
+        COMBO(A_Y); set_held(A_START, 1); for (int i = 0; i < 3; i++) { set_held(A_DOWN, 1); set_held(A_DOWN, 0); } set_held(A_START, 0);
+        CHECK(G.sel == 3 && G.copy_k == 1, "START + Y: track 1 picked up");
+        COMBO(A_Y);
+        CHECK(trk(3)->len == t1->len && !memcmp(trk(3)->buf, t1->buf, sizeof(float) * 2 * (size_t)t1->len) && trk(3)->playing, "... and a copy put on track 4");
+        float *b3 = trk(2)->buf, *b4 = trk(3)->buf;
+        COMBO(A_LEFT);
+        CHECK(G.sel == 2 && trk(2)->buf == b4 && trk(3)->buf == b3, "START + left: tracks 4 and 3 change places");
+        COMBO(A_RIGHT); CHECK(G.sel == 3 && trk(3)->buf == b4, "START + right: and back");
+        /* a track picked up, then moved: still the one that is copied */
+        G.sel = 0; COMBO(A_Y); COMBO(A_RIGHT); CHECK(G.sel == 1 && G.copy_k == 2, "a picked-up track swapped: the copy goes with it");
+        COMBO(A_Y); COMBO(A_LEFT); CHECK(G.sel == 0 && !G.copy_k, "... put away again, and back in place");
+        do_action(ACT_ERASE, 3); WAITMS(200);
+        G.sel = 1; COMBO(A_A);
+        { Uint32 t0 = SDL_GetTicks(); while (G.cap_on && SDL_GetTicks() - t0 < 4000) WAITMS(20); }
+        CHECK(G.sel == 3 && trk(3)->len > 0 && trk(3)->playing && trk(3)->synced, "START + A: what came in last, in the empty track, in sync");
+        float pk = 0; for (int i = 0; i < trk(3)->len * 2; i++) pk = fmaxf(pk, fabsf(trk(3)->buf[i]));
+        CHECK(pk > 0.05f, "... with the input in it");
+
+        t2->p[P_VOLUME] = 1.f; COMBO(A_R2); t2->p[P_VOLUME] = 0.3f; COMBO(A_R2);
+        CHECK(e->scene[0].used && e->scene[1].used && !e->scene[2].used, "START + R2: the mix kept as scenes 1 and 2");
+        COMBO(A_L1);
+        CHECK(e->scene_req == 0 || t2->p[P_VOLUME] == 1.f, "START + L1: scene 1 is to come");
+        { Uint32 t0 = SDL_GetTicks(); while (e->scene_req >= 0 && SDL_GetTicks() - t0 < 4000) WAITMS(10); }
+        CHECK(t2->p[P_VOLUME] == 1.f && e->scene_cur == 0, "... and in on the bar");
+        e->p[P_GLUE] = 0.5f; trk(1)->p[P_EQ_LOW] = 6; trk(1)->p[P_TFILT] = -0.4f; trk(1)->p[P_STRETCH] = 1; trk(1)->p[P_PITCH] = 5;
+        G.sel = 1; G.pop = 1; G.page = PG_MIX; G.sel_row[PG_MIX] = 1; WAITMS(300); SHOT("shot_mix");
+        CHECK(e->out_peak > 0.01f, "glue, EQ, filter and time-stretch on: audible");
+        G.page = PG_TRACK; G.sel_row[PG_TRACK] = 0; WAITMS(100); SHOT("shot_track_eq");
+
+        /* a session: saved under a name, the looper changed, opened again */
+        G.page = PG_FILES; G.sel_row[PG_FILES] = 2; G.scroll[PG_FILES] = 0; press(A_A);
+        CHECK(np_is_open() && G.np_sess, "SAVE / FILES: the session asks for a name");
+        name_button(A_START); if (np_is_open()) { name_button(A_DOWN); name_button(A_A); }
+        CHECK(!np_is_open() && *G.sess_name && G.nsess >= 1, "the session saved, and listed");
+        int l0 = t1->len; float *cmp = malloc(sizeof(float) * 2 * (size_t)l0); memcpy(cmp, t1->buf, sizeof(float) * 2 * (size_t)l0);
+        double bar0 = e->tr.cyc;
+        eng_erase(e, 0); eng_erase(e, 1); t2->p[P_VOLUME] = 0.7f; e->p[P_GLUE] = 0; WAITMS(200);
+        int si = 0; while (si < G.nsess && strcmp(G.sess[si].name, G.sess_name)) si++;
+        G.sel_row[PG_FILES] = FILE_FIX + si; WAITMS(50); SHOT("shot_sessions");
+        press(A_A); CHECK(t1->len == 0, "opening it asks first"); press(A_A); WAITMS(100);
+        CHECK(t1->len == l0 && !memcmp(cmp, t1->buf, sizeof(float) * 2 * (size_t)l0) && t2->p[P_VOLUME] == 1.f && e->p[P_GLUE] == 0.5f
+              && fabs(e->tr.cyc - bar0) < 1e-3 && e->scene[1].used, "the session opened: loops, mix, glue, bar, scenes");
+        free(cmp);
+        G.pop = 0; play_all(); WAITMS(300); CHECK(t1->playing && t2->playing && e->out_peak > 0.01f, "... and it plays");
+        /* the bar from a set tempo: the loop's own to start with */
+        G.sel_row[PG_SYNC] = 0; G.page = PG_SYNC; adjust(P_TEMPO_ON, 1); WAITMS(100);
+        CHECK(e->p[P_TEMPO_ON] > 0.5f && fabs(e->tr.cyc - bar0) < bar0 * 1e-5, "Set tempo takes over the loop's bar");
+        e->p[P_CLICK] = CLICK_ON; G.pop = 1; WAITMS(200); SHOT("shot_tempo"); e->p[P_CLICK] = CLICK_OFF; e->p[P_TEMPO_ON] = 0; G.pop = 1;
+        trk(1)->p[P_STRETCH] = 0; trk(1)->p[P_PITCH] = 0; trk(1)->p[P_EQ_LOW] = 0; trk(1)->p[P_TFILT] = 0; e->p[P_GLUE] = 0;
+        G.sel = 3;
+    }
 
     /* MIDI: the e2e script feeds 120 BPM clock and CC 7 */
     if (getenv("CONDUIT_MIDI_DEV")) {
@@ -3799,6 +4393,7 @@ int main(int argc, char **argv)
     if (!(getenv("CONDUIT_GRID") && *getenv("CONDUIT_GRID") == '0')) { grid_on = 1; grid_apply(); }
 
     if (eng_init(&G.eng, MAX_SECONDS)) { perf_log("ERROR", "out of memory for the tracks"); perf_close("out of memory"); return 1; }
+    sess_setup(PKEY, clamp_param);
     build_targets();
     for (int k = 0; k < CD_TRACKS; k++) { G.send_mem[k] = 1.f; G.verb_mem[k] = 0.5f; }
     G.sel_row[PG_FX] = 1;   /* the first setting, under its heading */
@@ -3878,6 +4473,17 @@ int main(int argc, char **argv)
     if (G.in_failed) toast(1, "No input device - plug in USB audio or check IO page");
     else toast(0, "Input: %s", G.in_open);
 
+    /* what was being played the last time is kept as LAST (it can take a moment to read it back) */
+    { char at[700], last[700];
+      snprintf(at, sizeof at, "%s/" SESS_AUTO "/session.txt", sess_root());
+      snprintf(last, sizeof last, "%s/" SESS_LAST "/session.txt", sess_root());
+      if (G.eng.p[P_AUTOSAVE] > 0.5f && !access(at, F_OK)) {
+          G.auto_on = 1;
+          if (sess_auto_begin(&G.eng, sess_root())) { scan_files(); perf_log("NOTE", "the last session is kept as " SESS_LAST); }
+      }
+      /* (still there from before when the last run ended before its first autosave) */
+      if (G.eng.p[P_AUTOSAVE] > 1.5f && !access(last, F_OK)) session_open(SESS_LAST); }
+
     G.running = 1;
     G.upd_next = SDL_GetTicks() + 5000;
     int rc = 0;
@@ -3897,9 +4503,11 @@ int main(int argc, char **argv)
 
     save_cfg();
     midi_stop();
+    if (G.auto_on) { for (int k = 0; k < CD_TRACKS; k++) trk(k)->overdub = 0; SDL_Delay(30); }
     if (G.bio) ua_stop();
     if (G.in_dev) SDL_CloseAudioDevice(G.in_dev);
     if (G.out_dev) SDL_CloseAudioDevice(G.out_dev);
+    auto_close();
     SDL_DestroyTexture(G.font); SDL_DestroyRenderer(G.ren); SDL_DestroyWindow(G.win);
     SDL_Quit();
     eng_free(&G.eng);

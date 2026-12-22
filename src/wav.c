@@ -11,7 +11,7 @@ static void put32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >>
 static uint16_t get16(const uint8_t *p) { return p[0] | p[1] << 8; }
 static uint32_t get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
-struct WavOut { FILE *f; int bits, rate, ok; uint32_t frames; char path[1024], tmp[1100]; };
+struct WavOut { FILE *f; int bits, rate, ok, raw; uint32_t frames; char path[1024], tmp[1100]; };
 
 static void header(uint8_t *h, int bits, int rate, uint32_t frames)
 {
@@ -36,6 +36,8 @@ WavOut *wav_open(const char *path, int rate, int bits)
     return w;
 }
 
+void wav_raw(WavOut *w) { w->raw = w->bits == 32; }
+
 int wav_append(WavOut *w, const float *st, int frames)
 {
     uint32_t bps = w->bits / 8;
@@ -45,7 +47,7 @@ int wav_append(WavOut *w, const float *st, int frames)
         int n = frames - i < per ? frames - i : per;
         for (int j = 0; j < n * 2; j++) {
             float v = st[(size_t)i * 2 + j];
-            if (v > 1.f) v = 1.f; else if (v < -1.f) v = -1.f;
+            if (!w->raw) { if (v > 1.f) v = 1.f; else if (v < -1.f) v = -1.f; }
             if (w->bits == 32) memcpy(chunk + j * 4, &v, 4);  /* little-endian targets */
             else put16(chunk + j * 2, (uint16_t)(int16_t)(v * 32767.f + (v >= 0 ? 0.5f : -0.5f)));
         }
