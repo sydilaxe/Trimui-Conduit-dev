@@ -30,7 +30,7 @@ int sess_param(int id)
 int sess_steady(const Engine *e)
 {
     for (int k = 0; k < CD_TRACKS; k++)
-        if (e->trk[k].rec_state == ST_REC || e->trk[k].overdub || e->trk[k].writing || e->trk[k].clear_pending) return 0;
+        if (e->trk[k].rec_state == ST_REC || e->trk[k].overdub || e->trk[k].clear_pending) return 0;
     return !e->busy;
 }
 

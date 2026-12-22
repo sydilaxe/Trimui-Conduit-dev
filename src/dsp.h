@@ -217,7 +217,7 @@ typedef struct {
     volatile double cycles;    /* its length in bars */
     int arm_sync;              /* ARMED: starts on the next bar line (else on the threshold) */
     double arm_cyc;            /* ... not before this bar (the count-in) */
-    int counting;              /* ... it is being counted in */
+    int counting;              /* ... it is being counted in, over this many bars */
     int rec_sync, rec_first;   /* REC: quantized take / the first take (sets the bar) */
     double stop_cyc;           /* REC: stop once this many bars are in */
     int stop_len;              /* REC: playable frames once known */
@@ -232,6 +232,7 @@ typedef struct {
     int snap;                  /* next locked frame jumps without a crossfade */
     int clear_pending;         /* erase once the fade-out ends */
     volatile int decay_armed;  /* Decay: Always may degrade the loop (the UI saved an undo step first) */
+    int dubbed;                /* an overdub wrote to it in this block */
     int writing;               /* the loop was written last frame (overdub or decay) */
     Scatter sc;                /* audio thread */
     Stretch st;
@@ -429,6 +430,7 @@ void eng_scene_store(Engine *e, int i);            /* [lock] */
 int  eng_scene_recall(Engine *e, int i);           /* on the bar, or at once (Scenes change); 0: it's empty */
 void eng_reset_track_tone(float *tp);              /* the EQ and filter flat */
 float eng_tfilt_hz(float knob);                    /* the track filter's cutoff */
+int eng_bar_used(const Engine *e);                 /* something is on the bar: a clock, a set tempo or a synced loop (not just one erased since) */
 double eng_tempo_bar(const float *p);              /* the set tempo's bar in frames, 0: none set */
 double eng_time_rate(const float *tp, float bend); /* how fast a track runs for its pitch: 1 when stretched */
 void eng_ui_tick(Engine *e);              /* call often from the UI: saves an undo step before Decay: Always starts */

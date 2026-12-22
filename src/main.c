@@ -383,6 +383,7 @@ typedef struct {
     int np_sess;                            /* the name pop-up is naming a session, not a WAV */
     int auto_on, auto_said; Uint32 auto_next;   /* the autosave */
     int cap_on; CapReq cap;                 /* a capture waiting for its last frames */
+    int cap_to;                             /* the track the capture goes into */
     int copy_k; Uint32 copy_until;          /* a track picked up to copy: its number (1-4), 0 none */
     Uint32 tap[8]; int ntap;
 
@@ -1249,7 +1250,7 @@ static int settle(int k)
 {
     Track *t = trk(k);
     if (t->rec_state == ST_REC) { toast(1, "Track %d is recording", k + 1); return 0; }
-    if (t->overdub || t->writing) { t->overdub = 0; SDL_Delay(30); }
+    if (t->overdub) { t->overdub = 0; SDL_Delay(30); }
     return 1;
 }
 
@@ -1299,6 +1300,9 @@ static void do_swap(int k, int dir)
 #define SWAPF(a) do { float x_ = G.a[k]; G.a[k] = G.a[o]; G.a[o] = x_; } while (0)
     SWAPF(send_mem); SWAPF(verb_mem); SWAPF(sc_mem);
 #undef SWAPF
+    /* what is on its way between tracks goes with them */
+    if (G.copy_k == k + 1) G.copy_k = o + 1; else if (G.copy_k == o + 1) G.copy_k = k + 1;
+    if (G.cap_to == k) G.cap_to = o; else if (G.cap_to == o) G.cap_to = k;   /* (G.cap.trk stays: the input it was played on) */
     if (G.sel == k) G.sel = o;
     toast(0, "Tracks %d and %d changed places", k + 1, o + 1);
 }
@@ -1315,6 +1319,7 @@ static void do_capture(int k)
     aud_lock();
     G.cap_on = eng_capture_ask(&G.eng, k, 1 << (int)G.eng.p[P_CAP_BARS], &G.cap);
     aud_unlock();
+    G.cap_to = k;
     if (!G.cap_on) toast(1, "Nothing to capture yet");
 }
 
@@ -1322,7 +1327,7 @@ static void capture_tick(void)
 {
     if (!G.cap_on || !eng_capture_ready(&G.eng, &G.cap)) return;
     G.cap_on = 0;
-    int k = G.cap.trk;
+    int k = G.cap_to;
     Take n;
     if (!settle(k)) return;
     if (!eng_capture_take(&G.eng, &G.cap, &n)) { toast(1, "Nothing to capture: the input was silent"); return; }
@@ -1334,10 +1339,19 @@ static void capture_tick(void)
 }
 
 /* the bar from a set tempo, going on at the loop's own when there is one */
+static int first_take(void)
+{
+    for (int k = 0; k < CD_TRACKS; k++)
+        if (trk(k)->rec_state == ST_REC && trk(k)->rec_first) { toast(1, "This loop is setting the bar: finish it first"); return 1; }
+    return 0;
+}
+
 static int tempo_on(void)
 {
     Engine *e = &G.eng;
-    if (e->tr.cyc > 0) {
+    if (e->p[P_TEMPO_ON] > 0.5f) return 1;
+    if (first_take()) return 0;
+    if (e->tr.cyc > 0 && eng_bar_used(e)) {
         double bpm = 60.0 * CD_SR * (int)e->p[P_BEATS] / e->tr.cyc;
         if (bpm < PD[P_TEMPO].min || bpm > PD[P_TEMPO].max) { toast(1, "The loop's bar is %.1f BPM: change Beats per bar first", bpm); return 0; }
         e->p[P_TEMPO] = (float)bpm;
@@ -1351,6 +1365,7 @@ static void do_tap(void)
     Engine *e = &G.eng;
     Uint32 now = G.ev_ms ? G.ev_ms : SDL_GetTicks();
     if (e->tr.following) { toast(1, "The tempo comes from the MIDI clock"); return; }
+    if (e->p[P_TEMPO_ON] < 0.5f && first_take()) return;
     if (G.ntap && now - G.tap[G.ntap - 1] > 2500) G.ntap = 0;
     if (G.ntap == 8) { memmove(G.tap, G.tap + 1, sizeof G.tap - sizeof G.tap[0]); G.ntap--; }
     G.tap[G.ntap++] = now;
@@ -1648,6 +1663,13 @@ static void midi_apply(int i, const MidiMsg *m)
     Bind *b = &G.bind[i];
     int k = g->trk >= 0 ? g->trk : G.sel;
     float v = m->type == MM_PB ? m->val / 16383.f : m->val / 127.f;
+    if (g->kind == MT_PARAM && g->id == P_TEMPO_ON) {
+        /* on takes over the loops' own tempo, as from the buttons */
+        int note = m->type == MM_NOTE, was = G.eng.p[P_TEMPO_ON] > 0.5f, want = note ? !was : v >= 0.5f;
+        if (m->type == MM_NOTE_OFF || want == was) return;
+        if (want) tempo_on(); else G.eng.p[P_TEMPO_ON] = 0;
+        return;
+    }
     int on = m->type == MM_NOTE ? 1 : m->type == MM_NOTE_OFF ? 0 : v >= 0.5f;
     int rise = on && !b->hi;
     b->hi = (uint8_t)on;
@@ -1867,7 +1889,7 @@ static void press(int a)
         case A_LEFT: do_action(ACT_SWAP_UP, G.sel); break;
         case A_RIGHT: do_action(ACT_SWAP_DOWN, G.sel); break;
         case A_A: do_action(ACT_CAPTURE, G.sel); break;
-        case A_B: do_action(ACT_REDO, G.sel); break;
+        case A_B: G.b_erased = 1; do_action(ACT_REDO, G.sel); break;   /* (held on, it doesn't erase) */
         case A_X: do_action(ACT_MULTIPLY, G.sel); break;
         case A_Y: do_action(ACT_COPY, G.sel); break;
         case A_L1: do_action(ACT_SCENE_PREV, G.sel); break;
@@ -2114,7 +2136,7 @@ static void repeat_tick(void)
     }
     if (G.upd_open || uap_is_open() || uar_page_is_open(&route_page)) return;
     /* hold B for a second: stop and erase the selected track (no new recording) */
-    if (G.held[A_B] && !G.held[A_SEL] && !G.b_erased && (grid_on ? !G.pop : G.page != PG_FILES && G.page != PG_MIDI)
+    if (G.held[A_B] && !G.held[A_SEL] && !G.held[A_START] && !G.b_erased && (grid_on ? !G.pop : G.page != PG_FILES && G.page != PG_MIDI)
         && now - G.held_since[A_B] >= 1000) {
         G.b_erased = 1;
         do_action(ACT_ERASE, G.sel);
@@ -4100,6 +4122,34 @@ static int selftest(const char *shot_dir)
 #define COMBO(b) do { set_held(A_START, 1); set_held(b, 1); set_held(b, 0); set_held(A_START, 0); WAITMS(60); } while (0)
     {
         G.sel = 3; G.pop = 0;
+        /* swapped while a capture waits: it still goes into the track it was for */
+        G.cap_on = 1; G.cap.trk = 0; G.cap.end = UINT64_MAX; G.cap_to = 0; do_swap(0, 1);
+        CHECK(G.cap_to == 1 && G.cap.trk == 0, "swapped with a capture waiting: it goes with the track, from the input it was played on");
+        do_swap(1, -1); CHECK(G.cap_to == 0, "... and back"); G.cap_on = 0; G.sel = 3;
+        /* a set tempo from a MIDI pad: the loops' own; not while a first loop sets the bar */
+        {
+            int ti = -1; float bpm0 = e->p[P_TEMPO];
+            for (int i = 0; i < G.ntg; i++) if (G.tg[i].kind == MT_PARAM && G.tg[i].id == P_TEMPO_ON) ti = i;
+            MidiMsg pad; memset(&pad, 0, sizeof pad); pad.type = MM_NOTE; pad.val = 100;
+            CHECK(ti >= 0, "the set tempo has a MIDI target");
+            if (ti >= 0) {
+                aud_lock();
+                int rs = trk(3)->rec_state, rf = trk(3)->rec_first;
+                trk(3)->rec_state = ST_REC; trk(3)->rec_first = 1;
+                midi_apply(ti, &pad); int refused = e->p[P_TEMPO_ON] < 0.5f;
+                trk(3)->rec_state = rs; trk(3)->rec_first = rf;
+                e->p[P_TEMPO] = 120; midi_apply(ti, &pad);
+                float want = 60.f * CD_SR * (int)e->p[P_BEATS] / (float)e->tr.cyc, got = e->p[P_TEMPO]; int on = e->p[P_TEMPO_ON] > 0.5f;
+                midi_apply(ti, &pad); int off = e->p[P_TEMPO_ON] < 0.5f;
+                e->p[P_TEMPO] = bpm0;
+                aud_unlock();
+                CHECK(refused, "a set tempo is refused while a first loop records");
+                CHECK(on && fabsf(got - want) < 0.1f && off, "a set tempo from a MIDI pad starts at the loops' own, and goes off again");
+            }
+        }
+        COMBO(A_X); do_undo(3);   /* (a doubling to redo, not the erase) */
+        set_held(A_START, 1); set_held(A_B, 1); G.held_since[A_B] -= 1500; WAITMS(60); set_held(A_START, 0); WAITMS(60);
+        CHECK(trk(3)->len > kept, "START + B held on, START let go first: it doesn't erase"); set_held(A_B, 0);
         do_action(ACT_ERASE, 3); WAITMS(200); do_undo(3); COMBO(A_B); WAITMS(200);
         CHECK(trk(3)->len == 0, "START + B: redo erases it again");
         G.sel = 0;
@@ -4117,6 +4167,9 @@ static int selftest(const char *shot_dir)
         COMBO(A_LEFT);
         CHECK(G.sel == 2 && trk(2)->buf == b4 && trk(3)->buf == b3, "START + left: tracks 4 and 3 change places");
         COMBO(A_RIGHT); CHECK(G.sel == 3 && trk(3)->buf == b4, "START + right: and back");
+        /* a track picked up, then moved: still the one that is copied */
+        G.sel = 0; COMBO(A_Y); COMBO(A_RIGHT); CHECK(G.sel == 1 && G.copy_k == 2, "a picked-up track swapped: the copy goes with it");
+        COMBO(A_Y); COMBO(A_LEFT); CHECK(G.sel == 0 && !G.copy_k, "... put away again, and back in place");
         do_action(ACT_ERASE, 3); WAITMS(200);
         G.sel = 1; COMBO(A_A);
         { Uint32 t0 = SDL_GetTicks(); while (G.cap_on && SDL_GetTicks() - t0 < 4000) WAITMS(20); }
@@ -4421,13 +4474,15 @@ int main(int argc, char **argv)
     else toast(0, "Input: %s", G.in_open);
 
     /* what was being played the last time is kept as LAST (it can take a moment to read it back) */
-    { char at[700]; snprintf(at, sizeof at, "%s/" SESS_AUTO "/session.txt", sess_root());
+    { char at[700], last[700];
+      snprintf(at, sizeof at, "%s/" SESS_AUTO "/session.txt", sess_root());
+      snprintf(last, sizeof last, "%s/" SESS_LAST "/session.txt", sess_root());
       if (G.eng.p[P_AUTOSAVE] > 0.5f && !access(at, F_OK)) {
           G.auto_on = 1;
-          int had = sess_auto_begin(&G.eng, sess_root());
-          if (had) { scan_files(); perf_log("NOTE", "the last session is kept as " SESS_LAST); }
-          if (had && G.eng.p[P_AUTOSAVE] > 1.5f) session_open(SESS_LAST);
-      } }
+          if (sess_auto_begin(&G.eng, sess_root())) { scan_files(); perf_log("NOTE", "the last session is kept as " SESS_LAST); }
+      }
+      /* (still there from before when the last run ended before its first autosave) */
+      if (G.eng.p[P_AUTOSAVE] > 1.5f && !access(last, F_OK)) session_open(SESS_LAST); }
 
     G.running = 1;
     G.upd_next = SDL_GetTicks() + 5000;

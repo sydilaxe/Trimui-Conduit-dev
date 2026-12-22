@@ -520,6 +520,7 @@ static void start_rec(Engine *e, Track *t, double phase0, int sync, int first)
     t->version++;
 }
 
+static void recount(Engine *e);
 static void finish_rec(Engine *e, Track *t)
 {
     int len = t->rec_pos;
@@ -549,7 +550,7 @@ static void finish_rec(Engine *e, Track *t)
             double play = len - xf;
             e->tr.cyc = play; e->tr.phase = 0; e->tr.rate = 1.0 / play; e->tr.running = 1;
             t->phase0 = 0; t->cyc_rec = play; t->cycles = 1; t->synced = 1;
-            bar_moved(e);
+            recount(e); bar_moved(e);
         }
     }
     edited(e, t);
@@ -596,7 +597,16 @@ static void count_in(Engine *e, Track *t)
     }
     if (!busy) { e->tr.phase = 0; e->tr.bar_edge = 0; e->clk_beat = -1; bar_moved(e); }
     t->arm_cyc = floor(e->tr.phase + 1e-9) + bars;
-    t->counting = 1;
+    t->counting = bars;
+}
+
+/* the bars start again from 0: a count-in under way goes on from there */
+static void recount(Engine *e)
+{
+    for (int k = 0; k < CD_TRACKS; k++) {
+        Track *t = &e->trk[k];
+        if (t->rec_state == ST_ARMED && t->counting) t->arm_cyc = t->counting;
+    }
 }
 
 static void handle_cmds(Engine *e, Track *t)
@@ -1344,7 +1354,7 @@ static void transport_follow(Engine *e, const float *p, double now)
     if (!tr->following) {
         double set = eng_tempo_bar(p);
         if (set > 0) {
-            if (tr->cyc <= 0) { tr->phase = 0; tr->bar_edge = 0; }
+            if (tr->cyc <= 0) { tr->phase = 0; tr->bar_edge = 0; recount(e); }
             tr->cyc = set;
         }
         tr->running = tr->cyc > 0;
@@ -1639,6 +1649,7 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                     t->last_od = -1;
                 }
                 t->writing = writing;
+                if (writing && t->overdub) t->dubbed = 1;
                 if (writing) {
                     float wl = t->overdub ? il : 0.f, wr = t->overdub ? ir : 0.f;
                     double pp = wrap(t->pos - t->od_comp * c->speed, ls, L);
@@ -1763,7 +1774,8 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
         t->sc_pos_i = t->sc.active ? (int)t->sc.last : -1;
         t->sc_step_i = t->sc.step; t->sc_pass_i = t->sc.pass;
         if (t->writing || t->rec_state == ST_REC) t->version++;
-        if ((t->writing && t->overdub) || t->rec_state == ST_REC) edited(e, t);
+        if (t->dubbed || t->rec_state == ST_REC) edited(e, t);
+        t->dubbed = 0;
     }
     float dec = powf(0.9995f, (float)frames);
     e->in_peak = inmax > e->in_peak * dec ? inmax : e->in_peak * dec;
@@ -2057,6 +2069,8 @@ int eng_swap(Engine *e, int a, int b)
     return 1;
 }
 
+int eng_bar_used(const Engine *e) { return follows_now(e) || eng_tempo_bar(e->p) > 0 || other_synced(e, NULL); }
+
 /* the frames of input kept for track t (its own, Per track) */
 static double cap_room(const Engine *e) { return (e->trk_in ? CD_CAP_RING_T : CD_CAP_RING) - CD_SR; }
 
@@ -2067,7 +2081,7 @@ int eng_capture_ask(Engine *e, int ti, int bars, CapReq *r)
     r->trk = ti;
     double F = (double)e->out_total, oldest = F - cap_room(e);
     if (oldest < 0) oldest = 0;
-    if (tr->cyc <= 0 || !tr->running) {
+    if (tr->cyc <= 0 || !tr->running || !eng_bar_used(e)) {
         /* no bar: the last thing played (eng_capture_take looks for it) */
         if (F - oldest < CD_SR / 2) return 0;
         r->start = (uint64_t)oldest; r->end = e->out_total;

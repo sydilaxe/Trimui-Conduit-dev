@@ -263,6 +263,27 @@ static void test_mix(void)
     free(x); eng_mix_end(&m); rm(e);
 }
 
+/* found in review: a bar left over from an erased loop, and a phase left over from it */
+static void test_leftovers(void)
+{
+    Engine *e = mk(20); double ph = 0; CapReq r; Take k;
+    eng_rec_button(e, 0); push_tone(e, 48000, 300, 0.3f, &ph); eng_rec_button(e, 0); push_tone(e, 48000 * 6, 300, 0.3f, &ph);
+    T(e->tr.phase > 4 && eng_bar_used(e), "leftovers: a first loop's bar"); eng_erase(e, 0); run(e, 96000, NULL);
+    T(!eng_bar_used(e) && e->tr.cyc > 0, "leftovers: erased, nothing is on it"); push_tone(e, 70000, 440, 0.3f, &ph); run(e, 9600, NULL);
+    int ok = eng_capture_ask(e, 0, 2, &r) && !r.bars && eng_capture_take(e, &r, &k) == 1; T(ok && abs(k.len - 70000) < 7000 && !k.synced, "capture: not cut to an erased loop's bar"); if (ok) eng_take_drop(&k);
+    /* track 2 armed with a count-in while the first loop records: the bars start again at its end */
+    e->p[P_COUNT_IN] = 1; eng_rec_button(e, 0); push_tone(e, 24000, 300, 0.3f, &ph); eng_rec_button(e, 1); push_tone(e, 24000, 300, 0.3f, &ph);
+    T(e->trk[1].rec_state == ST_ARMED && e->trk[0].rec_state == ST_REC, "count-in: armed during the first loop"); eng_rec_button(e, 0); push_tone(e, 48000 * 3 / 2, 300, 0.3f, &ph);
+    T(e->trk[1].rec_state == ST_REC, "count-in: ... starts a bar after it, not at the old bar number");
+    rm(e);
+    /* decay Always writes to the loop all the time: it can still be saved */
+    e = mk(5); load(e, 0, 48000, 220, 0.3f); e->trk[0].p[P_DECAY] = 0.1f; e->trk[0].p[P_DECAY_MODE] = 1; for (int i = 0; i < 20; i++) { eng_ui_tick(e); run(e, 4800, NULL); }
+    T(e->trk[0].writing && sess_steady(e), "autosave: a loop that only fades can be saved");
+    e->trk[0].overdub = 1; T(!sess_steady(e), "autosave: not one being overdubbed"); e->trk[0].overdub = 0;
+    uint32_t ed = e->trk[0].edit; run(e, 4800, NULL); T(e->trk[0].edit == ed, "autosave: fading isn't a change to save again");
+    rm(e);
+}
+
 static const char *names[P_COUNT]; static char nbuf[P_COUNT][16];
 static float same(int id, float v) { (void)id; return v; }
 static int wavs(const char *dir) { DIR *d = opendir(dir); int n = 0; struct dirent *f; while (d && (f = readdir(d))) n += strstr(f->d_name, ".wav") != NULL; if (d) closedir(d); return n; }
@@ -311,7 +332,7 @@ static void test_session(void)
 int main(void)
 {
     test_redo(); test_multiply(); test_copy_swap(); test_capture(); test_scenes(); test_tempo();
-    test_stretch(); test_eq(); test_glue(); test_mix(); test_session();
+    test_stretch(); test_eq(); test_glue(); test_mix(); test_leftovers(); test_session();
     printf("\n%d failed\n", fails);
     return fails != 0;
 }
