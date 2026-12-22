@@ -6,6 +6,26 @@ MustardOS.
 Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, install it from
 **Applications → Archive Manager**, then open **Applications → Conduit**. Press MENU to quit.
 
+**New: sessions and autosave.** Keep the four loops, the mix, the effects and the scenes, and open them again (FILES).
+What you're playing is saved by itself every 20 seconds or so; after a flat battery it's there as *LAST*.
+
+**New: capture.** START + A turns the last bars you played into a loop, even if you weren't recording.
+
+**New: scenes.** Four snapshots of the mix, brought in on the bar (MIX page, START + L1 / R1).
+
+**New: time-stretch**, as an option per track: change the pitch and stay in time, or follow a tempo at the same
+pitch. Tape-style stays the default.
+
+**New: metronome, count-in and a set or tapped tempo** (SYNC).
+
+**New: glue compressor** on the mix, and an **EQ and filter** on each track.
+
+**New: redo** (START + B), **double a loop** (START + X), **copy** (START + Y) and **swap** (START + ← / →) tracks.
+
+**Easier to read:** the settings pop-ups use the whole screen, with bigger knobs, switches and text.
+
+**Fixed:** a crash that could happen when a track was erased while its waveform was on screen.
+
 **Held buttons keep the same pace in every sydilaxe app** (brickio's `padnav`): on the settings pages, ↑ / ↓
 walk at a steady pace and ← / → speed up the longer they're held (not while **L2** holds them to fine steps).
 The face buttons stay the looper's.

@@ -25,6 +25,15 @@ keys of `conduit.cfg` are only read, once, into it. The main thread changes the 
 `CONDUIT_AUDIO_PATH=sdl`) keeps the old SDL path, `open_input` / `open_output`: keep both working, and
 `make test-e2e` passing on both.
 
+Whole takes (multiply, copy, capture, a session's) are made aside as a `Take`, without the lock, then put in with
+`eng_take_put` under it. Undo and redo exchange buffers with the track, so `Track.buf` changes: hold `Engine.buf_mx` to
+read a take from any thread but the UI's, and check `Track.edit` (a new number whenever the take changes). Freed
+buffers go through `bury`, never `free` under the audio lock. Anything added to a track's or the mix's sound goes in
+`eng_mix_render` as well as `eng_render_mc`.
+`src/session.c` writes sessions and the autosave (its own thread) into `recordings/_sessions/`. A new setting is saved with
+a session when `sess_param` says so, and with a scene when `eng_scene_param` does; both use the `PKEY` names, so never
+rename one.
+
 The build follows the other TrimUI apps (sydilaxe/Trimui-RadioScan-dev, Trimui-Columbiastreet-dev):
 `make` cross-compiles `build/trimui/conduit` with zig (aarch64, glibc 2.28) against the SDL2 headers
 in `third_party/` and a link-time stand-in for the device's `libSDL2-2.0.so.0`
@@ -62,7 +71,7 @@ HINT. When you add a long operation, set `perf_where` (or call `busy_note`), so 
 was. `Apps/Conduit/sysinfo.sh` is the TrimUI apps' shared system report: keep it byte for byte the same
 as HI5's. `make` also links `build/trimui/conduit.debug`, unstripped, for reading a CRASH.
 
-`make test` runs the engine, routing, MIDI parser and WAV unit tests (ASan/UBSan); `make test-e2e` runs the
+`make test` runs the engine, looper (`tests/test_looper.c`: takes, capture, scenes, tempo, stretch, EQ, glue, sessions), routing, MIDI parser and WAV unit tests (ASan/UBSan); `make test-e2e` runs the
 desktop build headless on SDL's disk audio driver (`tests/e2e.sh`: two synced tracks, FX, overdub,
 save, resample, reload, and MIDI clock and learning through a FIFO given as `CONDUIT_MIDI_DEV`; then
 that every kind of log line appeared, a crash is logged with `--crash-test`, and SIGTERM closes cleanly). Keep both

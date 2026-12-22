@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Conduit audio engine: capture -> four looper tracks -> pan/mix -> master FX -> output. */
 #pragma once
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "verb.h"
@@ -25,6 +26,9 @@ typedef enum {
     P_SC_MODE, P_SC_DIV, P_SC_AMOUNT, P_SC_GATE, P_SC_BARS, P_SC_VAR,
     P_SC_TRIG, P_SC_HITS, P_SC_STEPS, P_SC_ROT, P_SC_EVOLVE,
     P_SC_ATTACK,               /* ms: a slice that jumps in fades in this long (the old one fades out) */
+    P_STRETCH,                 /* pitch as tape (speed and pitch together), or time-stretched (it stays in time) */
+    P_EQ_LOW, P_EQ_MID, P_EQ_HIGH,   /* the track's own EQ, dB */
+    P_TFILT, P_TRES,           /* ... and filter: one knob, low-pass to the left, high-pass to the right, 0 off */
     P_TRACK_N,
     /* global (Engine.p) */
     P_MASTER = P_TRACK_N, P_MONITOR,
@@ -32,6 +36,7 @@ typedef enum {
     P_FILT_MODE, P_CUTOFF, P_RESO, P_DRIVE, P_BITS, P_DOWNS,
     P_DLY_SYNC, P_DLY_TIME, P_DLY_FB, P_DLY_MIX, P_PINGPONG,
     P_DLY_TONE, P_DLY_LOWCUT, P_DLY_WOW, P_DLY_WOW_RATE, P_DLY_DRIVE,
+    P_GLUE, P_GLUE_ATT, P_GLUE_REL,  /* the glue compressor on the mix of the loops: how much, ms, ms */
     /* the reverb (its own send) */
     P_VERB_TYPE, P_VERB_TIME, P_VERB_LEVEL, P_VERB_PRE, P_VERB_SIZE, P_VERB_DAMP, P_VERB_DIFF,
     P_VERB_WIDTH, P_VERB_LOWCUT, P_VERB_HICUT,
@@ -49,6 +54,12 @@ typedef enum {
     P_CLOCK, P_REC_WAIT, P_BEATS, P_CLOCK_OFS, P_CLOCK_START, P_CLOCK_OUT,
     P_START_OUT,               /* Start / Stop sent with the clock, or the clock alone */
     P_IN_DIV, P_OUT_DIV,       /* the clock in / out at a ratio of the tempo (CLKDIV_*) */
+    P_TEMPO_ON, P_TEMPO,       /* the bar from a set tempo (BPM), not the first loop */
+    P_CLICK, P_CLICK_LVL,      /* metronome (CLICK_*), how loud */
+    P_COUNT_IN,                /* bars counted in before a synced take: 0, 1, 2 */
+    P_SCENE_WHEN,              /* a scene comes in on the bar (0) or at once (1) */
+    P_CAP_BARS,                /* capture: the last 1, 2, 4, 8 bars (0-3) */
+    P_AUTOSAVE,                /* the app keeps the session as it goes */
     /* multichannel (the app routes it, src/route.c; brickio only): on / off,
      * the output layout (RT_OUT_*), the tracks' input (RT_IN_*), and each
      * track's own input (RT_SRC_*: a mono channel or a pair) */
@@ -63,6 +74,8 @@ typedef enum {
 enum { MC_OUT_MIX_TRACKS = 0, MC_OUT_STEREO_TRACKS = 1 };
 enum { MC_IN_SHARED = 0, MC_IN_PER_TRACK = 1 };
 enum { MC_SRC_MONO1 = 0, MC_SRC_PAIR1 = 8, MC_SRC_N = 12 };
+
+enum { CLICK_OFF = 0, CLICK_REC = 1, CLICK_ON = 2 };   /* P_CLICK: never, around a take, always */
 
 typedef enum { ST_IDLE, ST_ARMED, ST_REC } RecState;
 enum { SYNC_ON = 0, SYNC_FREE = 1 };       /* P_SYNC */
@@ -103,6 +116,28 @@ typedef struct {
     int left, len;             /* frames of its fade left, and all of them (0: free) */
 } ScFade;
 
+/* Time-stretch: the loop's place in time (pos) and what is heard run at their
+ * own speeds. A voice reads the take at the pitch asked for; when it has run
+ * too far from pos it is spliced back near it, where the sound fits best
+ * (crossfaded). It splices only when it must, so small shifts stay clean. */
+typedef struct {
+    int on;
+    double a, b;               /* the voice, and the one fading out after a splice */
+    int left, age;             /* frames of that fade left; since the last splice */
+} Stretch;
+
+/* a track's EQ and filter */
+typedef struct {
+    float v[5];                /* smoothed: low, mid, high (dB), the filter knob, resonance */
+    float b[3][5];             /* biquads: b0 b1 b2 a1 a2 */
+    float z[3][2][2];
+    float a1, a2, a3, k, ic1[2], ic2[2];
+    int eq_on, f_on, ready, hot;   /* f_on: -1 low-pass, 1 high-pass */
+} TrackEq;
+
+/* the glue compressor (stereo-linked, RMS, soft knee) */
+typedef struct { float det, hp, gr, g, gt; int cnt; } Glue;
+
 /* a track's scatter player: where it is in the pattern and what it last read */
 typedef struct {
     int active;                /* it played the last frame */
@@ -110,6 +145,7 @@ typedef struct {
     long pass;                 /* times round the loop */
     double last;               /* where it read the last frame */
     double vel;                /* how it was reading then: frames a frame (negative: backwards) */
+    double rp, rv;             /* what was heard: the same, or the time-stretch's voice */
     float att;                 /* the slice's attack, 0..1 (shaped when applied) */
     ScFade fade[SC_VOICES];    /* the slices it jumped from, fading out */
     float env;                 /* the gate */
@@ -121,14 +157,20 @@ typedef struct {
 
 /* Undo: up to CD_UNDO_LEVELS steps per track, newest last. An overdub keeps a
  * copy of the take as it was before; an erase keeps only the take's length
- * and loop points (the samples stay in the buffer until something is recorded). */
+ * and loop points (the samples stay in the buffer until something is recorded);
+ * a take put in whole (multiply, capture, paste) keeps the one it replaced. Undoing
+ * exchanges the step's buffer with the track's, so the same step redoes it.
+ * Each buffer has room for a whole take (t->cap), used only as far as it's filled. */
 #define CD_UNDO_LEVELS 16
 #define CD_UNDO_BYTES ((size_t)64 << 20)   /* copies kept per track, at most */
-enum { UNDO_DUB = 1, UNDO_ERASE = 2 };
+enum { UNDO_DUB = 1, UNDO_ERASE = 2, UNDO_TAKE = 3, UNDO_PASTE = 4 /* the track's settings too */ };
 typedef struct {
     int kind, len;
     float loop_start, loop_end;
-    float *data;               /* UNDO_DUB: the take's frames 0..len (stereo) */
+    int synced;                /* UNDO_TAKE, UNDO_PASTE: the take's place in time */
+    double phase0, cyc_rec, cycles;
+    float p[P_TRACK_N];        /* UNDO_PASTE */
+    float *data;               /* the take's frames 0..len (stereo); UNDO_ERASE: none */
 } UndoLevel;
 
 typedef struct {
@@ -158,7 +200,10 @@ typedef struct {
     volatile int cmd;          /* pending UI commands */
     UndoLevel undo[CD_UNDO_LEVELS];   /* UI thread only */
     int undo_n;
-    size_t undo_bytes;
+    UndoLevel redo[CD_UNDO_LEVELS];   /* steps undone, newest last; a new change drops them */
+    int redo_n;
+    size_t undo_bytes;         /* both */
+    volatile uint32_t edit;    /* a new number (Engine.edit_seq) whenever the take changes, but not as decay fades it */
     volatile int undo_stale;   /* set by the audio thread when a new take overwrites the buffer */
     double pos;                /* playhead (frames) */
     volatile int pos_i;        /* copy for UI */
@@ -171,6 +216,8 @@ typedef struct {
     volatile double cyc_rec;   /* frames per bar when it was recorded */
     volatile double cycles;    /* its length in bars */
     int arm_sync;              /* ARMED: starts on the next bar line (else on the threshold) */
+    double arm_cyc;            /* ... not before this bar (the count-in) */
+    int counting;              /* ... it is being counted in */
     int rec_sync, rec_first;   /* REC: quantized take / the first take (sets the bar) */
     double stop_cyc;           /* REC: stop once this many bars are in */
     int stop_len;              /* REC: playable frames once known */
@@ -187,6 +234,8 @@ typedef struct {
     volatile int decay_armed;  /* Decay: Always may degrade the loop (the UI saved an undo step first) */
     int writing;               /* the loop was written last frame (overdub or decay) */
     Scatter sc;                /* audio thread */
+    Stretch st;
+    TrackEq eq;
     volatile int sc_pos_i;     /* where scatter reads (-1: off), for the UI */
     volatile int sc_step_i;    /* ... the step it's in, and times round the loop */
     volatile long sc_pass_i;
@@ -233,6 +282,17 @@ typedef struct {
     volatile long g;           /* the step now (since the transport started) */
 } MScat;
 
+/* Scenes: the mix as it stands (volumes, pans, mutes, sends, EQ, scatter, the
+ * effects), kept to come back to on the bar */
+#define CD_SCENES 4
+typedef struct { int used; float t[CD_TRACKS][P_TRACK_N], g[P_COUNT]; } Scene;
+int eng_scene_param(int id);   /* a setting a scene holds */
+
+/* Capture: the input is always kept, the last 43 s of what a take would record
+ * (and 21 s of each track's own, Per track) */
+#define CD_CAP_RING (1 << 21)
+#define CD_CAP_RING_T (1 << 20)
+
 #define CD_EVQ 1024
 typedef struct { uint8_t msg; double t, pos, bpm; } ClockEv; /* pos, bpm: a link position (msg 0xF0 / 0xF1) */
 
@@ -274,6 +334,18 @@ typedef struct {
     volatile float in_peak, out_peak;
     FxState fx;
     Verb verb;
+    Glue glue;
+    float clk_ph; int clk_n; long clk_beat; float clk_hz;   /* the metronome (clk_n: frames into a click, -1: none) */
+    Scene scene[CD_SCENES];    /* written by the UI [lock] */
+    volatile int scene_req, scene_cur;   /* waiting for the bar; the one last brought in (-1: none) */
+    float *cap_ring, *cap_trk; /* what came in, by frame count (out_total) */
+    uint64_t cap_run0;         /* the bar has run on evenly since this frame */
+    double cap_cyc;            /* ... at this length */
+    int cap_comp;              /* frames from a sound being heard to what's played to it coming in */
+    volatile uint32_t edit_seq;
+    pthread_mutex_t buf_mx;    /* held while a track's buffer is exchanged, and by whoever reads one from
+                                * another thread than the UI's (the session saver) */
+    float *dead[160]; int ndead;   /* buffers to free outside the audio lock (eng_ui_tick) */
     /* the live input's sends: smoothed FX and reverb send, and its own FX
      * and reverb (the same settings) for when they're printed into takes */
     float in_gs, in_gv;
@@ -322,6 +394,43 @@ void eng_erase(Engine *e, int t);         /* stop (with a fade) and empty the tr
 void eng_clear(Engine *e, int t);         /* [lock] */
 int  eng_undo(Engine *e, int t);          /* [lock] 0: nothing to undo, UNDO_DUB or UNDO_ERASE */
 int  eng_undo_count(Engine *e, int t);    /* undo steps available */
+int  eng_redo(Engine *e, int t);          /* [lock] what eng_undo took back, again: its kind, 0 when there's nothing */
+int  eng_redo_count(Engine *e, int t);
+
+/* A take made aside, then put into a track in one go: making it is slow and
+ * needs no lock (the track plays on), eng_take_put is quick. */
+typedef struct {
+    float *buf; int len, synced;
+    double phase0, cyc_rec, cycles;
+    float ls, le;              /* the window */
+    double shift;              /* cont: the same sound, this many frames earlier in the buffer */
+    int cont, playing, has_p, from;   /* from: a copy of that track (it plays where that one does), -1: none */
+    float p[P_TRACK_N];        /* has_p: the track's settings with it */
+} Take;
+int  eng_take_double(Engine *e, int t, Take *k);   /* t's loop twice over: 1, 0: nothing there, -1: too long, -2: too short */
+int  eng_take_copy(Engine *e, int from, Take *k);  /* 1, 0: nothing there */
+int  eng_take_load(Engine *e, Take *k, const float *st, int frames);   /* from samples: 1, 0: out of memory */
+void eng_take_put(Engine *e, int t, Take *k);      /* [lock] undoable; k's buffer is the track's now */
+void eng_take_drop(Take *k);
+void eng_forget(Engine *e, int t);                 /* [lock] the track's undo and redo steps gone */
+void eng_set_bar(Engine *e, double cyc);           /* [lock] a bar of cyc frames, from its start (not when another clock leads) */
+int  eng_swap(Engine *e, int a, int b);            /* [lock] everything in two tracks, undo steps too; 0: one is recording */
+
+/* Capture: decide what to take [lock]: the last bars (up to bars, fewer when
+ * there isn't that much) up to the bar line nearest the press, or, with no
+ * bar yet, the last thing played. 0: not enough yet. It can end a moment from
+ * now: when eng_capture_ready, eng_capture_take makes the take (no lock). */
+typedef struct { int trk, bars; double b1, cyc; uint64_t start, end; } CapReq;
+int  eng_capture_ask(Engine *e, int t, int bars, CapReq *r);
+int  eng_capture_ready(const Engine *e, const CapReq *r);
+int  eng_capture_take(Engine *e, const CapReq *r, Take *k);   /* 1, 0: silence (or out of memory) */
+
+void eng_scene_store(Engine *e, int i);            /* [lock] */
+int  eng_scene_recall(Engine *e, int i);           /* on the bar, or at once (Scenes change); 0: it's empty */
+void eng_reset_track_tone(float *tp);              /* the EQ and filter flat */
+float eng_tfilt_hz(float knob);                    /* the track filter's cutoff */
+double eng_tempo_bar(const float *p);              /* the set tempo's bar in frames, 0: none set */
+double eng_time_rate(const float *tp, float bend); /* how fast a track runs for its pitch: 1 when stretched */
 void eng_ui_tick(Engine *e);              /* call often from the UI: saves an undo step before Decay: Always starts */
 void eng_set_buffer(Engine *e, int t, const float *st, int frames); /* [lock] */
 
@@ -357,6 +466,8 @@ typedef struct {
     int frames, done;
     float p[P_COUNT], tp[CD_TRACKS][P_TRACK_N];
     double pos[CD_TRACKS], speed[CD_TRACKS], cyc;
+    double vr[CD_TRACKS]; int str[CD_TRACKS];   /* time-stretch: the voice's speed; on */
+    Stretch st[CD_TRACKS]; TrackEq eq[CD_TRACKS]; Glue glue;
     int on[CD_TRACKS], ls[CD_TRACKS], le[CD_TRACKS], xf[CD_TRACKS];
     float gl[CD_TRACKS], gr[CD_TRACKS], mute[CD_TRACKS], send[CD_TRACKS], vsend[CD_TRACKS], dc[CD_TRACKS][2];
     Scatter sc[CD_TRACKS];
