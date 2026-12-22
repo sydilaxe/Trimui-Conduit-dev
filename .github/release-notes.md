@@ -18,8 +18,14 @@ L2 / R2 (they still work). Saving the mix and the tracks has moved to **SELECT +
 and puts them in a folder inside `recordings/`, an existing one or a new one, on an on-screen keyboard. B keeps
 them as saved. FILES lists what's in the folders too.
 
+**New: the routing page.** Conduit's multichannel settings are now brickio's routing page, the same page as
+in the other TrimUI apps: hold MENU, choose **ROUTING** and press A. Presets *MIX ONLY* (stereo, as before),
+*MIX + TRACKS* and *STEREO TRACKS*, or each track's own input and output (a pair or one channel), with a
+short dip in place of a click when it changes. **IO → Routing** steps the presets too. Your old multichannel
+settings are carried over into `routing.txt` the first time.
+
 **New: multichannel (brickio 0.7.2).** Off by default, and with it off the sound is stereo as before. Turned on
-under **IO → MULTICHANNEL**, an interface with more channels (an MCHStreamer's 8 / 8, a MixPre) gets each
+on the routing page, an interface with more channels (an MCHStreamer's 8 / 8, a MixPre) gets each
 track on its own output, *Mix + tracks* (1-2 the mix, 3-6 tracks 1-4) or *Stereo tracks* (1-2, 3-4, 5-6, 7-8),
 and each track can record from its own input (a mono channel or a pair). Brickio 0.7.2 also brings an
 interface's clock source (the pop-up's CLOCK row, and "CLOCK … NOT LOCKED" when it has no signal), known good

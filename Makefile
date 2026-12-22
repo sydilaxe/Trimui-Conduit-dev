@@ -25,7 +25,7 @@ SRC      := src/main.c src/dsp.c src/route.c src/wav.c src/midi.c src/link.c src
             src/net.c src/update.c src/applog.c
 # lib/brickio: the TrimUI apps' shared USB audio (copied from sydilaxe/Brickio-dev, see lib/brickio/BRICKIO_VERSION).
 # Only its audio is used here: Conduit keeps its own MIDI (src/midi.c) and clock link (src/link.c)
-BRICKIO  := lib/brickio/usbaudio.c lib/brickio/aring.c lib/brickio/duplex.c lib/brickio/tune.c lib/brickio/kdrv.c lib/brickio/uapanel.c lib/brickio/padnav.c lib/brickio/namepop.c lib/brickio/samplefs.c
+BRICKIO  := lib/brickio/usbaudio.c lib/brickio/aring.c lib/brickio/duplex.c lib/brickio/tune.c lib/brickio/kdrv.c lib/brickio/uapanel.c lib/brickio/padnav.c lib/brickio/namepop.c lib/brickio/samplefs.c lib/brickio/uaroute.c
 HDR      := $(wildcard src/*.h lib/brickio/*.h)
 VERSION  ?= $(shell sed -n 's/^\#define CONDUIT_VERSION "\([^"]*\)".*/\1/p' src/main.c)
 
@@ -116,9 +116,9 @@ build/test_dsp: tests/test_dsp.c src/dsp.c src/wav.c src/midi.c src/link.c src/l
 	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ tests/test_dsp.c src/dsp.c src/wav.c src/midi.c src/link.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
 
 # the multichannel routing (src/route.c) and the engine's lanes and track outputs
-build/test_route: tests/test_route.c src/route.c src/route.h src/dsp.c src/dsp.h src/bloom.c src/midiverb2.c src/verb.c src/bloom.h src/midiverb2.h src/verb.h
+build/test_route: tests/test_route.c src/route.c src/route.h lib/brickio/uaroute.c lib/brickio/uaroute.h src/dsp.c src/dsp.h src/bloom.c src/midiverb2.c src/verb.c src/bloom.h src/midiverb2.h src/verb.h
 	@mkdir -p build
-	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ tests/test_route.c src/route.c src/dsp.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
+	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -Ilib/brickio -o $@ tests/test_route.c src/route.c lib/brickio/uaroute.c src/dsp.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
 
 test: build/test_dsp build/test_route build/test_aring build/test_duplex
 	build/test_dsp

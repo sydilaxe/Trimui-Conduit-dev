@@ -15,10 +15,12 @@ The sound goes through `lib/brickio` (the TrimUI apps' shared USB audio, a copy 
 `src/` at the commit in `lib/brickio/BRICKIO_VERSION`; update it with Brickio-dev's `tools/brickio-sync.sh`,
 never by editing it here): `usbaudio.c` opens the devices and calls `bio_process_mc` in `src/main.c` with
 every channel (`UaConfig.process_mc`; `in_ch` / `out_ch` can change with each call), which routes them
-(`src/route.c`, a Route handed over by `bio_route` without tearing: two buffers and an atomic index) into the
-engine's input FIFO lanes, renders holding `bio_mx`, and routes the mix (and, multichannel, the tracks) out.
-Multichannel off, that is exactly brickio's old stereo path (`tests/test_route.c` checks it sample for
-sample); keep it so. The main thread changes the engine under
+(`src/route.c` on brickio's routing page, `lib/brickio/uaroute.h`: the main thread publishes the routing in
+`route_box`, the audio thread follows it with `uar_follow` and resolves it each call into a Route) into the
+engine's input FIFO lanes, renders holding `bio_mx`, and routes the mix (and the tracks' own outputs) out.
+With the MIX ONLY preset, that is exactly brickio's old stereo path (`tests/test_route.c` checks it sample for
+sample); keep it so. The routing is kept in `routing.txt` (in `keep_users`); the old `multichannel=` ...
+keys of `conduit.cfg` are only read, once, into it. The main thread changes the engine under
 `aud_lock()` (that mutex, or SDL's device lock on the old path). `audio_path=sdl` in `conduit.cfg` (or
 `CONDUIT_AUDIO_PATH=sdl`) keeps the old SDL path, `open_input` / `open_output`: keep both working, and
 `make test-e2e` passing on both.

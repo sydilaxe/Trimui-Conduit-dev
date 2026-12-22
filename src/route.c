@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* The multichannel routing (route.h). route_input and route_output run on the audio thread: no
- * allocation, no locks, nothing but the Route they are given and the buffers. */
+/* The routing (route.h). route_plan, route_input and route_output run on the audio thread: no allocation, no
+ * locks, nothing but what they are given and the buffers. */
 #include "route.h"
 #include <string.h>
 
@@ -15,74 +15,100 @@ static inline float clean(float x)
     return (u & 0x7f800000u) == 0x7f800000u ? 0.f : x;
 }
 
-void route_settings(RouteSettings *s, const float *p, int in_pair, int out_pair)
-{
-    s->mc = p[P_MC] > 0.5f;
-    s->out_layout = p[P_MC_OUT] > 0.5f ? MC_OUT_STEREO_TRACKS : MC_OUT_MIX_TRACKS;
-    s->in_mode = p[P_MC_IN] > 0.5f ? MC_IN_PER_TRACK : MC_IN_SHARED;
-    for (int k = 0; k < CD_TRACKS; k++) s->trk_src[k] = clampi((int)(p[P_TRK_IN1 + k] + 0.5f), 0, MC_SRC_N - 1);
-    s->in_pair = in_pair;
-    s->out_pair = out_pair;
-}
+/* ---------------------------------------------------------------- the routing and its presets */
 
-void route_build(Route *r, const RouteSettings *s)
+static const UarLaneInfo LANES[CD_TRACKS] = {
+    { "TRACK 1", UAR_LANE_INPUT | UAR_LANE_MIXED }, { "TRACK 2", UAR_LANE_INPUT | UAR_LANE_MIXED },
+    { "TRACK 3", UAR_LANE_INPUT | UAR_LANE_MIXED }, { "TRACK 4", UAR_LANE_INPUT | UAR_LANE_MIXED },
+};
+
+/* tracks 1-4 on 1-2 .. 7-8, inputs as they were (the built-in uar_fill_pairs sets the inputs too) */
+static void fill_stereo_tracks(UarRouting *r, int n)
+{
+    for (int m = 0; m < n && m < UAR_MAXCH / 2; m++) r->l[m].out = (unsigned char)(UAR_OUT_PAIR + m), r->l[m].keep = 1;
+}
+const UarPreset ROUTE_PRESETS[ROUTE_NPRESETS] = {
+    [ROUTE_MIX_ONLY] = { "MIX ONLY", uar_fill_mix },
+    [ROUTE_MIX_TRACKS] = { "MIX + TRACKS", uar_fill_stems },
+    [ROUTE_STEREO_TRACKS] = { "STEREO TRACKS", fill_stereo_tracks },
+};
+
+UarRouting route_r;
+UarBox route_box;
+UarPage route_page = { "ROUTING", "Conduit", LANES, CD_TRACKS, &route_r, ROUTE_PRESETS, ROUTE_NPRESETS, NULL, NULL,
+                       NULL, NULL, "A track on the main pair takes it over: no mix there.", NULL, 0, 0 };
+
+void route_default(UarRouting *r)
 {
     memset(r, 0, sizeof *r);
-    r->in_base = clampi(s->in_pair, 0, 15) * 2;
-    for (int k = 0; k < CD_TRACKS; k++) r->trk_base[k] = -1;
-    if (!s->mc) {
-        r->mix_base = clampi(s->out_pair, 0, 15) * 2;
-        return;
-    }
-    if (s->out_layout == MC_OUT_STEREO_TRACKS) {
-        r->mix_base = -1;
-        for (int k = 0; k < CD_TRACKS; k++) r->trk_base[k] = 2 * k, r->trk_mono[k] = 0;
-    } else {
-        r->mix_base = 0;
-        for (int k = 0; k < CD_TRACKS; k++) r->trk_base[k] = 2 + k, r->trk_mono[k] = 1;
-    }
-    r->need_trk = 1;
-    if (s->in_mode == MC_IN_PER_TRACK) {
-        r->per_track = 1;
-        for (int k = 0; k < CD_TRACKS; k++) {
-            int src = clampi(s->trk_src[k], 0, MC_SRC_N - 1);
-            r->trk_in_pair[k] = src >= MC_SRC_PAIR1;
-            r->trk_in[k] = src >= MC_SRC_PAIR1 ? (src - MC_SRC_PAIR1) * 2 : src - MC_SRC_MONO1;
-        }
-    }
+    for (int k = 0; k < CD_TRACKS; k++) r->l[k] = (UarLane){ UAR_IN_MAIN, UAR_OUT_MAIN, 0, 1 };
 }
 
-int route_src_fits(int src, int in_ch)
+void route_legacy(UarRouting *r, const float *p)
 {
-    if (src >= MC_SRC_PAIR1) return (src - MC_SRC_PAIR1) * 2 + 1 < in_ch;
-    return src - MC_SRC_MONO1 < in_ch;
+    route_default(r);
+    if (p[P_MC] < 0.5f) return;   /* off: stereo, a shared input */
+    if (p[P_MC_OUT] > 0.5f) fill_stereo_tracks(r, CD_TRACKS);
+    else uar_fill_stems(r, CD_TRACKS);
+    if (p[P_MC_IN] < 0.5f) return;   /* shared */
+    for (int k = 0; k < CD_TRACKS; k++) {
+        int src = clampi((int)(p[P_TRK_IN1 + k] + 0.5f), 0, MC_SRC_N - 1);
+        r->l[k].in = (unsigned char)(src >= MC_SRC_PAIR1 ? UAR_IN_PAIR + (src - MC_SRC_PAIR1) : UAR_IN_CH + (src - MC_SRC_MONO1));
+    }
 }
 
-int route_tracks_out(const Route *r, int out_ch)
+/* ---------------------------------------------------------------- the plan as a Route */
+
+void route_plan(Route *rt, const UarPlan *pl, const UarRouting *r)
+{
+    memset(rt, 0, sizeof *rt);
+    rt->in_base = pl->main_in_c, rt->in_pair = pl->main_in_n == 2;
+    rt->mix_base = pl->main_out_n ? pl->main_out_c : 0;
+    int m0 = pl->main_out_c, m1 = pl->main_out_c + (pl->main_out_n > 1 ? 1 : 0);
+    for (int k = 0; k < CD_TRACKS; k++) {
+        const UarLanePlan *P = &pl->l[k];
+        int in = r->l[k].in;
+        if (in != UAR_IN_MAIN && in != UAR_IN_PREV && in != UAR_IN_OFF) rt->per_track = 1;
+        rt->trk_in[k] = P->src == UAR_SRC_CH ? P->in_c : -1;
+        rt->trk_in_pair[k] = P->src == UAR_SRC_CH && P->in_n == 2;
+        rt->trk_base[k] = -1;
+        if (P->own_n <= 0) continue;
+        rt->trk_base[k] = P->own_c;
+        rt->trk_mono[k] = P->own_n == 1;
+        rt->trk_sum[k] = P->own_n == 2 && P->mono;
+        rt->need_trk = 1;
+        int c1 = P->own_c + P->own_n - 1;
+        if (P->own_c <= m1 && c1 >= m0) rt->mix_base = -1;   /* on the main pair: it takes it over */
+    }
+}
+
+void route_build(Route *rt, const UarRouting *r, int in_ch, int out_ch, int in_pair, int out_pair)
+{
+    UarPlan pl;
+    uar_resolve(&pl, r, CD_TRACKS, NULL, in_ch, out_ch, in_pair, out_pair);
+    route_plan(rt, &pl, r);
+}
+
+int route_tracks_out(const Route *rt)
 {
     int n = 0;
-    for (int k = 0; k < CD_TRACKS; k++)
-        if (r->trk_base[k] >= 0 && r->trk_base[k] + (r->trk_mono[k] ? 0 : 1) < out_ch) n++;
+    for (int k = 0; k < CD_TRACKS; k++) n += rt->trk_base[k] >= 0;
     return n;
 }
 
-const char *route_src_name(int src)
-{
-    static const char *const nm[MC_SRC_N] = { "1", "2", "3", "4", "5", "6", "7", "8", "1-2", "3-4", "5-6", "7-8" };
-    return nm[clampi(src, 0, MC_SRC_N - 1)];
-}
+/* ---------------------------------------------------------------- the audio thread's copies */
 
 void route_input(const Route *r, const float *in, int in_ch, float *lanes, int frames)
 {
-    /* the shared pair, as brickio picked it: one the interface hasn't is 1-2, a mono one is on both sides */
-    int a = r->in_base, b = a + 1;
+    /* the shared input, as brickio picked it: a pair the interface hasn't is 1-2, one channel is on both sides */
+    int a = r->in_base, b = r->in_pair ? a + 1 : a;
     if (b >= in_ch) a = 0, b = in_ch > 1 ? 1 : 0;
-    /* each track's: its own channels, or nothing (silence) where the interface hasn't them */
+    /* each track's: its own channels, the shared ones, or nothing (silence) where the interface hasn't them */
     int ta[CD_TRACKS], tb[CD_TRACKS];
     for (int k = 0; k < CD_TRACKS; k++) {
         if (!r->per_track) { ta[k] = a, tb[k] = b; continue; }
         ta[k] = r->trk_in[k], tb[k] = r->trk_in_pair[k] ? ta[k] + 1 : ta[k];
-        if (tb[k] >= in_ch) ta[k] = tb[k] = -1;
+        if (ta[k] < 0 || tb[k] >= in_ch) ta[k] = tb[k] = -1;
     }
     for (int i = 0; i < frames; i++) {
         float *d = &lanes[(size_t)i * CD_LANES];
@@ -111,12 +137,13 @@ void route_output(const Route *r, const float *mix, const float *trk, float *out
     }
     if (!trk) return;
     for (int k = 0; k < CD_TRACKS; k++) {
-        int c = r->trk_base[k], mono = r->trk_mono[k];
-        if (c < 0 || c + (mono ? 0 : 1) >= out_ch) continue;   /* past the interface's channels: dropped */
+        int c = r->trk_base[k], mono = r->trk_mono[k], sum = r->trk_sum[k];
+        if (c < 0 || c + (mono ? 0 : 1) >= out_ch) continue;   /* past the interface's channels: never written */
         for (int i = 0; i < frames; i++) {
             const float *t = &trk[((size_t)i * CD_TRACKS + (size_t)k) * 2];
             float *o = &out[(size_t)i * (size_t)out_ch + (size_t)c];
             if (mono) o[0] += 0.5f * (t[0] + t[1]);
+            else if (sum) { float s = 0.5f * (t[0] + t[1]); o[0] += s, o[1] += s; }
             else o[0] += t[0], o[1] += t[1];
         }
     }
