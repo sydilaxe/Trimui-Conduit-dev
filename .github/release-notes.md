@@ -6,6 +6,10 @@ MustardOS.
 Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, install it from
 **Applications → Archive Manager**, then open **Applications → Conduit**. Press MENU to quit.
 
+**Held buttons keep the same pace in every sydilaxe app** (brickio's `padnav`): on the settings pages, ↑ / ↓
+walk at a steady pace and ← / → speed up the longer they're held (not while **L2** holds them to fine steps).
+The face buttons stay the looper's.
+
 **New: start and stop from the front panel.** A tap of **START** plays / stops every track (synced ones come
 back in time with the bar), and holding **START** with **↑ / ↓** picks the track, so you don't have to reach for
 L2 / R2 (they still work). Saving the mix and the tracks has moved to **SELECT + START**.

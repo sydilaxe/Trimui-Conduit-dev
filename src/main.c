@@ -13,6 +13,7 @@
 #include "applog.h"
 #include "usbaudio.h"   /* lib/brickio: the TrimUI apps' shared USB audio */
 #include "uapanel.h"    /* lib/brickio: the audio pop-up every app shares (hold MENU) */
+#include "padnav.h"     /* lib/brickio: the controls every app shares (here: the pace of held buttons, L2 fine) */
 #include "namepop.h"    /* lib/brickio: the name pop-up (name a save, and the folder it goes in) */
 #include "samplefs.h"   /* lib/brickio: sample names, folders and listing, the same in every app */
 #include "route.h"      /* multichannel: brickio's channels to and from the engine's lanes */
@@ -1608,9 +1609,36 @@ static int pop_take(int a)
     return 1;
 }
 
+/* brickio's padnav paces the d-pad's repeats, as in every app. Conduit's face buttons stay the looper's, so its
+ * left / right (which change a setting) go in as padnav's X / B: they speed up the longer they're held, but not with
+ * L2 (fine) held; up / down move at padnav's steady pace */
+static PadNav nav;
+static int nav_ready;
+static int nav_button(int a)
+{
+    switch (a) {
+    case A_UP: return PN_UP;
+    case A_DOWN: return PN_DOWN;
+    case A_LEFT: return PN_B;
+    case A_RIGHT: return PN_X;
+    case A_L2: return PN_L2;
+    case A_R2: return PN_R2;
+    default: return -1;
+    }
+}
+static int nav_action(int pb) { return pb == PN_UP ? A_UP : pb == PN_DOWN ? A_DOWN : pb == PN_B ? A_LEFT : pb == PN_X ? A_RIGHT : -1; }
+static void nav_feed(int a, int down)
+{
+    if (!nav_ready) { pn_init(&nav); nav.tap_mods = 0; nav_ready = 1; } /* Conduit's taps are its own */
+    PnAction pa;
+    int pb = nav_button(a);
+    if (pb >= 0) pn_button(&nav, pb, down, SDL_GetTicks(), &pa);
+}
+
 static void set_held(int a, int down)
 {
     if (a < 0 || a >= A_N) return;
+    if (!down != !G.held[a]) nav_feed(a, down);
     if (!down != !G.held[a]) perf_input(a, ACT_KEY[a], down, G.ev_ms ? G.ev_ms : SDL_GetTicks());
     /* MENU alone: held, brickio's audio pop-up; a tap closes the app (or the update prompt), as it is let go.
      * SELECT + MENU still closes it at once */
@@ -1663,11 +1691,13 @@ static void repeat_tick(void)
         G.b_erased = 1;
         do_action(ACT_ERASE, G.sel);
     }
-    for (int a = A_UP; a <= A_RIGHT; a++)
-        if (G.held[a] && !G.held[A_SEL] && !G.held[A_START] && page_shown() && now >= G.next_rep[a]) {
-            press(a);
-            G.next_rep[a] = now + (now - G.held_since[a] > 1500 ? 25 : 65);
-        }
+    if (!nav_ready) return;
+    PnAction r[8];
+    int n = pn_tick(&nav, now, r, 8);
+    for (int i = 0; i < n; i++) {
+        int a = nav_action(r[i].button);
+        if (a >= 0 && G.held[a] && !G.held[A_SEL] && !G.held[A_START] && page_shown()) press(a);
+    }
 }
 
 static int gc_action(int b)
