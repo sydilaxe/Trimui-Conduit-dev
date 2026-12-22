@@ -156,7 +156,7 @@ build/Conduit-mustardos.muxapp: build/trimui/$(APP) $(shell find $(APPDIR) $(MUX
 	rm -f build/mux/Conduit/conduit.cfg build/mux/Conduit/log*.txt build/mux/Conduit/sysinfo.txt build/mux/Conduit/conduit_diag.txt \
 		build/mux/Conduit/recordings/*.wav
 	cp build/trimui/$(APP) build/mux/Conduit/$(APP)
-	cp lib/brickio/kmod/snd-usb-audio-bk.ko lib/brickio/kmod/bk-usb-audio.sh build/mux/Conduit/ # brickio's newer USB audio driver (<APP>_DRIVER=bk in launch.sh loads it), and its script
+	cp lib/brickio/kmod/snd-usb-audio-bk.ko lib/brickio/kmod/usb_f_uac2_bk.ko lib/brickio/kmod/usb_f_midi_bk.ko lib/brickio/kmod/bk-usb-audio.sh build/mux/Conduit/ # brickio's newer USB audio driver (<APP>_DRIVER=bk in launch.sh loads it), and its script
 	cp LICENSE build/mux/Conduit/LICENSE.txt
 	cp $(MBED_DIR)/LICENSE build/mux/Conduit/LICENSE-mbedtls.txt # the binary carries Mbed TLS
 	cp README.md build/mux/Conduit/README.md
@@ -180,7 +180,7 @@ build/Conduit-nextui.zip: build/trimui/$(APP) $(shell find $(APPDIR) lib/brickio
 	rm -f $(NEXTUI_PAK)/conduit.cfg $(NEXTUI_PAK)/log*.txt $(NEXTUI_PAK)/sysinfo.txt $(NEXTUI_PAK)/conduit_diag.txt \
 		$(NEXTUI_PAK)/recordings/*.wav
 	cp build/trimui/$(APP) $(NEXTUI_PAK)/$(APP)
-	cp lib/brickio/kmod/snd-usb-audio-bk.ko lib/brickio/kmod/bk-usb-audio.sh $(NEXTUI_PAK)/
+	cp lib/brickio/kmod/snd-usb-audio-bk.ko lib/brickio/kmod/usb_f_uac2_bk.ko lib/brickio/kmod/usb_f_midi_bk.ko lib/brickio/kmod/bk-usb-audio.sh $(NEXTUI_PAK)/
 	cp LICENSE $(NEXTUI_PAK)/LICENSE.txt
 	cp $(MBED_DIR)/LICENSE $(NEXTUI_PAK)/LICENSE-mbedtls.txt
 	cp README.md $(NEXTUI_PAK)/README.md

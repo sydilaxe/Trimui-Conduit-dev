@@ -43,3 +43,6 @@ released.
 
 Recordings are saved in `recordings/` inside the app folder. The log is written to `log.txt` in the same
 folder. To check whether your firmware supports USB audio input, run `conduit_diag.sh` from the app folder.
+
+**iPad over USB (brickio)**: plug the Brick's bottom USB-C port into an iPad, then set **IPAD USB** in the audio pop-up to RECORD (iPad apps such as AUM or GarageBand record the Brick's output) or SAMPLE (the iPad's audio comes in as the Brick's input). MIDI runs both ways in either setting. One audio direction at a time is the Brick's hardware limit. OFF gives the port back. Tested on the Brick Pro.
+
