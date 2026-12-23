@@ -143,6 +143,10 @@ build/conduit_update: src/net.c src/update.c src/main_update.c src/net.h src/upd
 update-test: build/conduit_update
 	sh tools/update_test.sh
 
+# --- the PDF manual, from docs/manual and this version of the app (tools/manual.py)
+manual: build/desktop/$(APP)
+	python3 tools/manual.py build/desktop/$(APP) $(VERSION) build/Conduit-manual.pdf
+
 # the embedded glyphs (committed; regenerate with `make font`)
 font:
 	python3 tools/genfont.py /usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf src/font_data.h
@@ -211,4 +215,4 @@ version:
 clean:
 	rm -rf build
 
-.PHONY: FORCE all desktop test test-e2e update-test font package package-nextui install version clean
+.PHONY: FORCE all desktop test test-e2e update-test manual font package package-nextui install version clean

@@ -6,6 +6,23 @@ MustardOS.
 Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, install it from
 **Applications → Archive Manager**, then open **Applications → Conduit**. Press MENU to quit.
 
+## New in v1.5.1
+
+**A manual.** `Conduit-manual.pdf`, below: a quick start, a one-page button chart to print, every screen and setting
+explained, how-tos, and what to try when something is wrong. It is made anew with each version.
+
+**Easier to read.** The lettering is plain and solid; its thin strokes no longer fade into the metal.
+
+**Sessions save faster.** Saving, and the autosave, write only the loops that changed, and opening a long session needs
+less memory.
+
+**Fixed:** a loop recorded very hot no longer draws over the tracks next to it.
+
+**Tidied:** the MIDI list no longer offers the old multichannel settings, which did nothing since the routing page
+replaced them.
+
+## New in v1.5
+
 **New: sessions and autosave.** Keep the four loops, the mix, the effects and the scenes, and open them again (FILES).
 What you're playing is saved by itself every 20 seconds or so; after a flat battery it's there as *LAST*.
 
@@ -22,8 +39,8 @@ pitch. Tape-style stays the default.
 
 **New: redo** (START + B), **double a loop** (START + X), **copy** (START + Y) and **swap** (START + ← / →) tracks.
 
-**Easier to read:** the settings pop-ups use the whole screen, with bigger knobs, switches and text, and the lettering is
-plain solid black in place of stamped metal.
+**Easier to read:** the settings pop-ups use the whole screen, with bigger knobs, switches
+and text.
 
 **Fixed:** a crash that could happen when a track was erased while its waveform was on screen.
 
@@ -32,8 +49,8 @@ walk at a steady pace and ← / → speed up the longer they're held (not while 
 The face buttons stay the looper's.
 
 **New: start and stop from the front panel.** A tap of **START** plays / stops every track (synced ones come
-back in time with the bar), and holding **START** with **↑ / ↓** picks the track, so you don't have to reach for
-L2 / R2 (they still work). Saving the mix and the tracks has moved to **SELECT + START**.
+back in time with the bar), and holding **START** with **↑ / ↓** picks the track.
+Saving the mix and the tracks has moved to **SELECT + START**.
 
 **New: name your saves.** After saving (SELECT + START, or SELECT + A for one track) a pop-up names the files
 and puts them in a folder inside `recordings/`, an existing one or a new one, on an on-screen keyboard. B keeps

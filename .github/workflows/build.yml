@@ -105,11 +105,29 @@ jobs:
           name: e2e-output
           path: build/e2e/
 
+  manual:
+    name: The PDF manual (this version's pictures and settings)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev python3-numpy python3-pil poppler-utils fonts-dejavu-core fonts-liberation
+      - name: Build it (fails when a setting or a button isn't explained)
+        run: |
+          # built as the release's version, as the package is; /usr/bin/python3 has the packages above
+          export PATH=/usr/bin:$PATH
+          if [ -n "$RELEASE_TAG" ]; then set -- VERSION="${RELEASE_TAG#v}"; fi
+          make -j"$(nproc)" manual "$@"
+          pdftotext -l 1 build/Conduit-manual.pdf - | grep -qx "Version $(make -s version "$@")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Conduit-manual
+          path: build/Conduit-manual.pdf
+
   release:
     name: Publish release
     # runs for: a pushed v* tag, a release created on the website, or a manual run with a tag filled in
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || inputs.release_tag != ''
-    needs: [mustardos, test]
+    needs: [mustardos, test, manual]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -118,6 +136,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Conduit-mustardos
+      - uses: actions/download-artifact@v4
+        with:
+          name: Conduit-manual
       - name: Check the packages were built as this version
         run: |
           # a manual run's tag may leave out the v
@@ -125,11 +146,11 @@ jobs:
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           test "$(unzip -p Conduit-mustardos.muxapp Conduit/VERSION)" = "${TAG#v}" ||
             { echo "::error::Conduit-mustardos.muxapp isn't version ${TAG#v}"; exit 1; }
-      - name: Create the GitHub release with the MustardOS package
+      - name: Create the GitHub release with the MustardOS package and the manual
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files="Conduit-mustardos.muxapp"
+          files="Conduit-mustardos.muxapp Conduit-manual.pdf"
           api="repos/$GITHUB_REPOSITORY/releases"
           # the release for this tag, a draft left by an earlier run included
           id=$(gh api "$api" --paginate -q ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1)
@@ -142,13 +163,14 @@ jobs:
           case "$id" in ''|*[!0-9]*) echo "::error::no release for $TAG (got '$id')"; exit 1;; esac
           echo "release $TAG is $id"
           for f in $files; do
+            case $f in *.pdf) type=application/pdf;; *) type=application/zip;; esac
             for try in 1 2 3 4; do
               # drop any copy already there, finished or cut off half way by an earlier try or run
               for a in $(gh api "$api/$id/assets" --paginate -q ".[] | select(.name == \"$f\") | .id"); do
                 gh api -X DELETE "$api/assets/$a"
               done
               gh api -X POST "https://uploads.github.com/$api/$id/assets?name=$f" \
-                -H "Content-Type: application/zip" --input "$f" -q .state && break
+                -H "Content-Type: $type" --input "$f" -q .state && break
               [ "$try" = 4 ] && { echo "::error::couldn't upload $f"; exit 1; }
               sleep $((try * 10))
             done
