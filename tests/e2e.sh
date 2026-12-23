@@ -90,5 +90,18 @@ sleep 3
 kill -TERM $P
 wait $P || fail "the second reopening run didn't close cleanly"
 grep -q "Session LAST: [1-4] track" "$W/term2.txt" || fail "LAST wasn't opened again without an autosave"
+# a full card (the new file's writes all fail): the settings from before stay, to the byte, and the log says so
+{ echo "# mine"; echo "master=-7"; } > "$W/full.cfg"; cp "$W/full.cfg" "$W/full.was"
+ln -s /dev/full "$W/full.cfg.tmp"
+SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy CONDUIT_REC_DIR="$W/rec" CONDUIT_CFG="$W/full.cfg" CONDUIT_AUDIO_TXT="$W/term_audio.txt" \
+  "$BIN" 2>"$W/full.txt" &
+P=$!
+sleep 3
+kill -TERM $P
+wait $P || fail "the full card's run didn't close cleanly"
+cmp "$W/full.cfg" "$W/full.was" || fail "a full card cost the settings"
+grep -q "the settings weren't saved to .*No space left" "$W/full.txt" || { cat "$W/full.txt"; fail "a failed save isn't in the log"; }
+test ! -L "$W/full.cfg.tmp" || fail "the failed save left its file behind"
+echo "ok   a full card: the settings from before are kept, and the log says so"
 echo "ok   the last session: autosaved, kept as LAST, opened again"
 echo "ok   SIGTERM: logged, closed cleanly, settings saved"
