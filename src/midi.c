@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "midi.h"
-#include "link.h"
+#include "link.h"   /* lib/brickio's */
 #include <linux/usbdevice_fs.h>
 #include <math.h>
 #include <sys/ioctl.h>
@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -85,6 +86,45 @@ static void card_name(const char *path, char *out, size_t sz)
     snprintf(out, sz, "%s", b);
 }
 
+/* USB interfaces whose MIDI is left alone, by identity ("368e:0018"): the audio pop-up's USB MIDI row, and
+ * midi@<vendor:product>=off in audio.txt. lib/brickio/usbaudio.c calls midi_ignore if the app has one */
+#define MAXIGN 8
+static struct { pthread_mutex_t mx; char key[MAXIGN][24]; volatile int changed; } IG = { .mx = PTHREAD_MUTEX_INITIALIZER };
+
+void midi_ignore(const char *key, int on)
+{
+    if (!key || !*key) return;
+    int at = -1, spare = -1, changed = 0;
+    pthread_mutex_lock(&IG.mx);
+    for (int i = 0; i < MAXIGN; i++) {
+        if (IG.key[i][0] && !strcasecmp(IG.key[i], key)) at = i;
+        if (!IG.key[i][0] && spare < 0) spare = i;
+    }
+    if (on && at < 0 && spare >= 0) snprintf(IG.key[spare], sizeof IG.key[0], "%s", key), changed = 1;
+    if (!on && at >= 0) IG.key[at][0] = 0, changed = 1;
+    pthread_mutex_unlock(&IG.mx);
+    if (changed) __atomic_store_n(&IG.changed, 1, __ATOMIC_RELEASE);
+}
+
+static int left_alone(const char *path)
+{
+    int card = -1, dev = 0;
+    const char *b = strrchr(path, '/'); b = b ? b + 1 : path;
+    if (sscanf(b, "midiC%dD%d", &card, &dev) != 2) return 0;
+    const char *proc = getenv("CONDUIT_ASOUND");   /* tests: a stand-in for /proc/asound */
+    char p[300], id[24] = { 0 };
+    snprintf(p, sizeof p, "%s/card%d/usbid", proc && *proc ? proc : "/proc/asound", card);
+    FILE *f = fopen(p, "r");
+    if (!f) return 0;   /* not USB */
+    if (fgets(id, sizeof id, f)) id[strcspn(id, "\r\n")] = 0;
+    fclose(f);
+    int hit = 0;
+    pthread_mutex_lock(&IG.mx);
+    for (int i = 0; i < MAXIGN && !hit; i++) hit = IG.key[i][0] && !strcasecmp(IG.key[i], id);
+    pthread_mutex_unlock(&IG.mx);
+    return hit;
+}
+
 static int is_open(const char *path)
 {
     for (int i = 0; i < MAXDEV; i++) if (M.fd[i] >= 0 && !strcmp(M.path[i], path)) return 1;
@@ -93,7 +133,7 @@ static int is_open(const char *path)
 
 static void try_open(const char *path)
 {
-    if (is_open(path)) return;
+    if (is_open(path) || left_alone(path)) return;
     for (int i = 0; i < MAXDEV; i++)
         if (M.fd[i] < 0) {
             /* read and write (the clock out); a test's FIFO only read, so it ends when its writer does */
@@ -192,7 +232,12 @@ static void dispatch(MidiParser *ps, const uint8_t *buf, int got, double t, int 
 }
 
 /* the link's thread: what a leading Brick sends */
-static void link_bytes(const uint8_t *b, int n, double t) { dispatch(&M.lps, b, n, t, 0); }
+static void link_bytes(const uint8_t *b, int n, uint64_t t_us, void *ud)
+{
+    (void)ud;
+    dispatch(&M.lps, b, n, (double)t_us * 1e-6, 0);   /* CLOCK_MONOTONIC, as eng_clock */
+}
+static void link_notice(const char *msg) { fprintf(stderr, "[conduit] %s\n", msg); }
 
 int midi_link_pos(uint8_t *out, int max, double pos16, double bpm, int playing)
 {
@@ -320,6 +365,14 @@ static void *reader(void *arg)
     double next_scan = 0, next_links = 0;
     while (!M.quit) {
         double now = eng_clock();
+        if (__atomic_exchange_n(&IG.changed, 0, __ATOMIC_ACQ_REL)) {   /* let go of those now, take the others back */
+            for (int i = 0; i < MAXDEV; i++)
+                if (M.fd[i] >= 0 && left_alone(M.path[i])) {
+                    fprintf(stderr, "[conduit] MIDI: %s left alone (USB MIDI is off for it)\n", M.name[i]);
+                    close_dev(i);
+                }
+            next_scan = 0;
+        }
         if (now >= next_scan) { rescan(); next_scan = now + 2.0; }
         if (now >= next_links) { scan_links(); next_links = now + 1.0; }
         /* the clock out wants the thread every millisecond while it runs */
@@ -359,7 +412,8 @@ int midi_start(Engine *e)
     if (pthread_create(&M.th, NULL, reader, NULL)) return -1;
     M.started = 1;
     /* the bottom port as a clock link: a Brick with a hub can lead this one */
-    link_follow_start(link_bytes);
+    link_follow_priority(0);   /* its reader as other threads, as it has always been here */
+    link_follow_start("CONDUIT", link_bytes, NULL, link_notice);
     return 0;
 }
 

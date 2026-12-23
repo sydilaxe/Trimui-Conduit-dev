@@ -876,14 +876,14 @@ src/dsp.c           engine: input FIFO, four tracks, sync transport (MIDI clock,
 src/session.c       sessions and the autosave (its own thread)
 src/route.c         routing (brickio's routing page): brickio's channels into the engine's lanes, the mix and tracks out
 src/midi.c          USB MIDI in and clock out: raw ALSA devices, parser, reader thread; the USB link's leader side
-src/link.c          the clock link between Bricks: the bottom port as a USB gadget (configfs, FunctionFS), finding followers
 src/verb.c          the reverb send: tone, pre-delay, the Bloom, width, level
 src/midiverb2.c     MidiVerb II programs 45 and 49, exact (from midiverb_emulator)
 src/bloom.c         the adjustable Bloom (the same design in floating point)
 src/wav.c           WAV writer (fsync) and reader (+ resampler)
 src/font_data.h     embedded DejaVu Sans Mono glyphs (make font: tools/genfont.py)
 lib/brickio/        the TrimUI apps' shared USB audio, from sydilaxe/Brickio-dev (BRICKIO_VERSION says which):
-                    usbaudio.c, duplex.c and aring.c are built; Conduit keeps its own MIDI and clock link
+                    its audio and the clock link between Bricks (link.c: the bottom port as a USB gadget, finding
+                    followers) are built; Conduit keeps its own MIDI
 Apps/Conduit/       the app folder: launch.sh, conduit_diag.sh, sysinfo.sh
 mustardos/          MustardOS: mux_launch.sh, wake_screen.sh, the list glyph
 third_party/        SDL2 headers for the cross build

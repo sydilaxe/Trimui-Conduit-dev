@@ -31,6 +31,10 @@ int  midi_start(Engine *e);
 void midi_stop(void);
 int  midi_poll(MidiMsg *m);    /* UI thread: next note / CC / bend, 0 if none */
 void midi_devices(char *out, int sz);   /* names of the open devices, "" if none */
+/* leave a USB interface's MIDI alone (on 1) by its identity ("368e:0018"), or take it back (0): its ports are
+ * let go of and not opened while it is. Any time, before or after midi_start. The same call as brickio's
+ * midi.h, for lib/brickio/usbaudio.c (the audio pop-up's USB MIDI row, midi@...=off in audio.txt) */
+void midi_ignore(const char *key, int on);
 /* Bricks following on the USB link, and this one's own link: 0 off, 1 waiting
  * for a leader, 2 a leader sending */
 void midi_link_status(int *followers, int *follow_state);

@@ -21,11 +21,11 @@ CPU      := cortex_a53
 APP      := conduit
 APPDIR   := Apps/Conduit
 SDL_INC  := third_party/SDL2-2.30.9-headers
-SRC      := src/main.c src/dsp.c src/route.c src/wav.c src/midi.c src/link.c src/bloom.c src/midiverb2.c src/verb.c \
+SRC      := src/main.c src/dsp.c src/route.c src/wav.c src/midi.c src/bloom.c src/midiverb2.c src/verb.c \
             src/net.c src/update.c src/applog.c src/session.c
 # lib/brickio: the TrimUI apps' shared USB audio (copied from sydilaxe/Brickio-dev, see lib/brickio/BRICKIO_VERSION).
-# Only its audio is used here: Conduit keeps its own MIDI (src/midi.c) and clock link (src/link.c)
-BRICKIO  := lib/brickio/usbaudio.c lib/brickio/aring.c lib/brickio/duplex.c lib/brickio/tune.c lib/brickio/kdrv.c lib/brickio/uapanel.c lib/brickio/padnav.c lib/brickio/namepop.c lib/brickio/samplefs.c lib/brickio/uaroute.c
+# Its audio and the clock link between Bricks (link.c) are used here: Conduit keeps its own MIDI (src/midi.c)
+BRICKIO  := lib/brickio/usbaudio.c lib/brickio/aring.c lib/brickio/duplex.c lib/brickio/tune.c lib/brickio/kdrv.c lib/brickio/uapanel.c lib/brickio/padnav.c lib/brickio/namepop.c lib/brickio/samplefs.c lib/brickio/uaroute.c lib/brickio/link.c
 HDR      := $(wildcard src/*.h lib/brickio/*.h)
 VERSION  ?= $(shell sed -n 's/^\#define CONDUIT_VERSION "\([^"]*\)".*/\1/p' src/main.c)
 
@@ -111,9 +111,9 @@ build/test_aring: lib/brickio/tests/test_aring.c lib/brickio/aring.c lib/brickio
 build/test_duplex: lib/brickio/tests/test_duplex.c lib/brickio/duplex.c lib/brickio/duplex.h
 	@mkdir -p build
 	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ lib/brickio/tests/test_duplex.c lib/brickio/duplex.c -ldl -lpthread -lm
-build/test_dsp: tests/test_dsp.c src/dsp.c src/wav.c src/midi.c src/link.c src/link.h src/bloom.c src/midiverb2.c src/verb.c src/dsp.h src/wav.h src/midi.h src/bloom.h src/midiverb2.h src/verb.h
+build/test_dsp: tests/test_dsp.c src/dsp.c src/wav.c src/midi.c lib/brickio/link.c lib/brickio/link.h src/bloom.c src/midiverb2.c src/verb.c src/dsp.h src/wav.h src/midi.h src/bloom.h src/midiverb2.h src/verb.h
 	@mkdir -p build
-	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ tests/test_dsp.c src/dsp.c src/wav.c src/midi.c src/link.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
+	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -Ilib/brickio -o $@ tests/test_dsp.c src/dsp.c src/wav.c src/midi.c lib/brickio/link.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
 
 # takes and time: redo, multiply, copy, capture, scenes, tempo, time-stretch, EQ, glue
 build/test_looper: tests/test_looper.c src/session.c src/session.h src/wav.c src/wav.h src/dsp.c src/bloom.c src/midiverb2.c src/verb.c src/dsp.h src/bloom.h src/midiverb2.h src/verb.h
