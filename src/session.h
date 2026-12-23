@@ -32,7 +32,7 @@ typedef struct {
     Scene scene[CD_SCENES];
 } SessLoad;
 
-typedef struct { char name[64]; time_t mtime; int tracks; float secs; } SessInfo;
+typedef struct { char name[64]; time_t mtime; int tracks; } SessInfo;
 
 /* keys: conduit.cfg's names of the settings; clamp: a value into its range */
 void sess_setup(const char *const *keys, float (*clamp)(int id, float v));
@@ -41,9 +41,8 @@ int  sess_steady(const Engine *e);     /* nothing recording or being overdubbed:
 int  sess_any(const SessSnap *s);      /* a track with a take */
 void sess_snap(Engine *e, SessSnap *s);   /* [lock] */
 
-/* Write it to dir (made when it isn't there). 0, an errno, or -1: a take changed meanwhile, nothing was replaced.
- * gentle: a pause between blocks. */
-int  sess_write(Engine *e, const SessSnap *s, const char *dir, int gentle);
+/* Write it to dir (made when it isn't there). 0, an errno, or -1: a take changed meanwhile, nothing was replaced. */
+int  sess_write(Engine *e, const SessSnap *s, const char *dir);
 int  sess_read(Engine *e, const char *dir, SessLoad *l);   /* 0, or an errno; the takes too. No lock */
 void sess_put(Engine *e, SessLoad *l); /* [lock] the tracks stopped, the undo steps gone */
 void sess_drop(SessLoad *l);
@@ -53,6 +52,7 @@ int  sess_delete(const char *dir);     /* only a session's own files, then its f
 /* The autosave. sess_auto_begin moves the last run's to SESS_LAST, and starts the thread. */
 int  sess_auto_begin(Engine *e, const char *root);   /* 1: there was one */
 int  sess_auto_due(const Engine *e);   /* something changed since the last one, and the thread is free */
+void sess_auto_same(const SessSnap *s);/* SESS_LAST, just opened: it is kept there already, until something changes */
 void sess_auto_save(const SessSnap *s);/* hand it over (returns at once) */
 int  sess_auto_result(int *err, float *secs);   /* one finished since the last call: 1, err as sess_write's */
-void sess_auto_end(const SessSnap *s); /* the last one (NULL: none), waits for it, stops the thread */
+void sess_auto_end(const SessSnap *s); /* the last one, if something changed (NULL: none), waits for it, stops the thread */

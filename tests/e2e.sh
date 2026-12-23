@@ -81,8 +81,8 @@ grep -q "END    asked to close by a signal" "$W/term.txt" || fail "no END line a
 test -s "$W/term.cfg" || fail "the settings weren't saved after SIGTERM"
 grep -q "Session LAST: [1-4] track" "$W/term.txt" || { cat "$W/term.txt"; fail "the last session wasn't opened again"; }
 grep -q "^end=1" "$W/rec/_sessions/LAST/session.txt" || fail "the last session isn't kept as LAST"
-# ended before its first autosave: LAST is still opened the next time
-rm -r "$W/rec/_sessions/AUTOSAVE"
+# opened and left alone, it isn't written to the card again; LAST is still opened the next time
+test ! -e "$W/rec/_sessions/AUTOSAVE" || fail "a session that didn't change was autosaved again"
 SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy CONDUIT_REC_DIR="$W/rec" CONDUIT_CFG="$W/term.cfg" CONDUIT_AUDIO_TXT="$W/term_audio.txt" \
   "$BIN" 2>"$W/term2.txt" &
 P=$!

@@ -50,7 +50,6 @@ enum { PERF_OFF, PERF_BASIC, PERF_DETAIL };
  * build: the build's name. Captures stderr, installs the crash and signal
  * handlers and starts the monitor. */
 void perf_init(const char *prefix, const char *build);
-int perf_level(void);
 /* a sound device opened (or reopened): output or capture, rate, frames a
  * buffer, channels, its name */
 void perf_audio_open(int capture, int rate, int frames, int channels, const char *device);
@@ -75,5 +74,3 @@ void perf_log(const char *tag, const char *fmt, ...) __attribute__((format(print
 int perf_quit_requested(void);                    /* a SIGTERM / SIGINT / SIGHUP came */
 void perf_close(const char *why);                 /* the END line; stderr back as it was */
 uint64_t perf_now_us(void);                       /* the monotonic clock the log uses */
-uint32_t perf_dropouts(void);                     /* this session's, so far (for the tests) */
-uint32_t perf_jumps(void);

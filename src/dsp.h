@@ -166,10 +166,9 @@ typedef struct {
 enum { UNDO_DUB = 1, UNDO_ERASE = 2, UNDO_TAKE = 3, UNDO_PASTE = 4 /* the track's settings too */ };
 typedef struct {
     int kind, len;
-    float loop_start, loop_end;
-    int synced;                /* UNDO_TAKE, UNDO_PASTE: the take's place in time */
+    int synced;                /* the take's place in time */
     double phase0, cyc_rec, cycles;
-    float p[P_TRACK_N];        /* UNDO_PASTE */
+    float p[P_TRACK_N];        /* the track's settings (UNDO_PASTE puts them all back, the others the loop points) */
     float *data;               /* the take's frames 0..len (stereo); UNDO_ERASE: none */
 } UndoLevel;
 
@@ -427,6 +426,7 @@ int  eng_capture_ready(const Engine *e, const CapReq *r);
 int  eng_capture_take(Engine *e, const CapReq *r, Take *k);   /* 1, 0: silence (or out of memory) */
 
 void eng_scene_store(Engine *e, int i);            /* [lock] */
+void eng_scene_clear(Engine *e, int i);            /* [lock] */
 int  eng_scene_recall(Engine *e, int i);           /* on the bar, or at once (Scenes change); 0: it's empty */
 void eng_reset_track_tone(float *tp);              /* the EQ and filter flat */
 float eng_tfilt_hz(float knob);                    /* the track filter's cutoff */

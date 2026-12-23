@@ -299,7 +299,7 @@ static void test_session(void)
     e->trk[0].p[P_PITCH] = 3; e->trk[2].p[P_SC_MODE] = 2; e->trk[2].p[P_EQ_LOW] = 4.5f; e->p[P_DRIVE] = 0.35f; eng_scene_store(e, 1); e->trk[0].p[P_VOLUME] = 0.123f; e->p[P_IN_GAIN] = 6;
     run(e, 9600, NULL); e->trk[2].p[P_SYNC] = 1;
     static SessSnap s; static SessLoad l; sess_snap(e, &s);
-    T(sess_any(&s) && sess_steady(e) && !sess_write(e, &s, dir, 0) && wavs(dir) == 2, "session: written, a WAV a take");
+    T(sess_any(&s) && sess_steady(e) && !sess_write(e, &s, dir) && wavs(dir) == 2, "session: written, a WAV a take");
     Engine *f = mk(5); load(f, 1, 9999, 100, 0.1f); f->trk[1].playing = 1;
     T(!sess_read(f, dir, &l) && l.tracks == 2, "session: read back"); sess_put(f, &l);
     int ok = 1; for (int k = 0; k < 4; k++) ok &= f->trk[k].len == e->trk[k].len && (!e->trk[k].len || (sum(f, k) == sum(e, k) && f->trk[k].synced == e->trk[k].synced && f->trk[k].phase0 == e->trk[k].phase0 && f->trk[k].cyc_rec == e->trk[k].cyc_rec)) && !memcmp(f->trk[k].p, e->trk[k].p, sizeof e->trk[k].p);
@@ -310,8 +310,8 @@ static void test_session(void)
     T(!eng_undo_count(f, 0) && !eng_undo_count(f, 1) && !f->trk[0].playing, "session: opens stopped, nothing to undo");
     eng_ui_tick(f);
     /* saved again over itself, then a save that fails: the one there stays */
-    T(!sess_write(e, &s, dir, 0) && wavs(dir) == 2, "session: saved over, the old takes gone");
-    s.edit[2]++; T(sess_write(e, &s, dir, 0) == -1 && wavs(dir) == 2 && !sess_read(f, dir, &l) && l.tracks == 2, "session: a save that fails leaves the one there"); sess_drop(&l);
+    T(!sess_write(e, &s, dir) && wavs(dir) == 2, "session: saved over, the old takes gone");
+    s.edit[2]++; T(sess_write(e, &s, dir) == -1 && wavs(dir) == 2 && !sess_read(f, dir, &l) && l.tracks == 2, "session: a save that fails leaves the one there"); sess_drop(&l);
     /* cut short: refused, not half opened */
     snprintf(p, sizeof p, "%s/session.txt", dir); struct stat st; stat(p, &st); if (truncate(p, st.st_size - 8)) {} T(sess_read(f, dir, &l) != 0, "session: a cut-off file is refused");
     T(!sess_delete(dir) && access(dir, F_OK), "session: deleted, its folder too");
@@ -320,9 +320,12 @@ static void test_session(void)
     T(!sess_auto_begin(e, root), "autosave: none before"); T(sess_auto_due(e), "autosave: due"); autosave(e, 0); T(!sess_auto_due(e), "autosave: then not, until something changes");
     snprintf(dir, sizeof dir, "%s/" SESS_AUTO, root); struct stat w0, w1; snprintf(p, sizeof p, "%s/take1_1.wav", dir); stat(p, &w0);
     e->trk[0].p[P_PAN] = 0.5f; T(sess_auto_due(e), "autosave: a setting changed"); autosave(e, 0); stat(p, &w1); T(w0.st_ino == w1.st_ino && wavs(dir) == 2, "autosave: the takes not written again");
+    eng_swap(e, 0, 2); T(sess_auto_due(e), "autosave: two tracks swapped"); autosave(e, 0); stat(p, &w1); T(w0.st_ino == w1.st_ino && w0.st_mtime == w1.st_mtime && wavs(dir) == 2, "autosave: ... the same files");
+    T(!sess_read(f, dir, &l), "autosave: ... read back"); sess_put(f, &l); T(f->trk[0].len == e->trk[0].len && f->trk[2].len == e->trk[2].len && sum(f, 0) == sum(e, 0) && sum(f, 2) == sum(e, 2), "autosave: ... each on its new track");
+    eng_swap(e, 0, 2); autosave(e, 0);
     eng_erase(e, 0); run(e, 9600, NULL); autosave(e, 0); T(wavs(dir) == 1, "autosave: an erased take goes"); eng_undo(e, 0);
     static SessSnap z; sess_snap(e, &z); sess_auto_end(&z); T(wavs(dir) == 2, "autosave: one last on the way out");
-    T(sess_auto_begin(e, root) == 1, "autosave: kept as LAST at the next start"); sess_auto_end(NULL);
+    T(sess_auto_begin(e, root) == 1, "autosave: kept as LAST at the next start"); sess_snap(e, &z); sess_auto_same(&z); T(!sess_auto_due(e), "autosave: LAST opened, nothing to keep yet"); sess_auto_end(&z); T(access(dir, F_OK), "autosave: ... nor on the way out");
     SessInfo in[8]; int n = sess_list(root, in, 8); T(n == 1 && !strcmp(in[0].name, SESS_LAST) && in[0].tracks == 2, "session: listed");
     snprintf(dir, sizeof dir, "%s/" SESS_LAST, root); T(!sess_read(f, dir, &l), "autosave: LAST opens"); sess_put(f, &l); T(f->trk[0].len == e->trk[0].len && sum(f, 0) == sum(e, 0), "autosave: with what was there");
     sess_delete(dir); T(!rmdir(root), "session: nothing left behind");

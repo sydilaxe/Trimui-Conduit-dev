@@ -49,7 +49,6 @@ uint64_t perf_now_us(void)
     return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000;
 }
 
-int perf_level(void) { return level; }
 
 static int routine(const char *tag)
 {
@@ -923,9 +922,6 @@ void perf_tick(void)
         t_last_stat = now;
     }
 }
-
-uint32_t perf_dropouts(void) { return w_late + AT(a_late); }
-uint32_t perf_jumps(void) { return w_jumps + AT(j_count); }
 
 /* ------------------------------------------------------------------ the monitor thread */
 
