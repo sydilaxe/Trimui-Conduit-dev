@@ -4,7 +4,7 @@
  *
  * A session is only ever the old one or the new one, whenever the power goes: takes are written to new names and
  * synced, then session.txt is replaced (renamed over the old one), then the takes it no longer names are removed.
- * A take that hasn't changed since the last save isn't written again.
+ * A take that hasn't changed since the last save (or since the session was opened) isn't written again.
  *
  * The autosave writes from a thread of its own, reading the takes a little at a time while they play. */
 #pragma once
@@ -16,7 +16,8 @@
 
 /* a session as it was at one moment, but for the takes' samples */
 typedef struct {
-    float *buf[CD_TRACKS]; uint32_t edit[CD_TRACKS];   /* the take: still the same one while both match */
+    float *buf[CD_TRACKS]; uint32_t edit[CD_TRACKS], wrote[CD_TRACKS];   /* the take: still the same one while
+                                  the first two match, and not a sample of it different while all three do */
     int len[CD_TRACKS], synced[CD_TRACKS];
     double phase0[CD_TRACKS], cyc_rec[CD_TRACKS], cycles[CD_TRACKS], cyc;
     float t[CD_TRACKS][P_TRACK_N], g[P_COUNT];
@@ -30,6 +31,7 @@ typedef struct {
     float t[CD_TRACKS][P_TRACK_N], g[P_COUNT];
     unsigned char seen[P_COUNT];
     Scene scene[CD_SCENES];
+    char dir[1024], file[CD_TRACKS][48];   /* where from (a file: the whole take) */
 } SessLoad;
 
 typedef struct { char name[64]; time_t mtime; int tracks; } SessInfo;
@@ -41,9 +43,12 @@ int  sess_steady(const Engine *e);     /* nothing recording or being overdubbed:
 int  sess_any(const SessSnap *s);      /* a track with a take */
 void sess_snap(Engine *e, SessSnap *s);   /* [lock] */
 
-/* Write it to dir (made when it isn't there). 0, an errno, or -1: a take changed meanwhile, nothing was replaced. */
-int  sess_write(Engine *e, const SessSnap *s, const char *dir);
-int  sess_read(Engine *e, const char *dir, SessLoad *l);   /* 0, or an errno; the takes too. No lock */
+/* Write it to dir (made when it isn't there). 0, an errno, or -1: a take changed meanwhile, nothing was replaced.
+ * takes (may be NULL): how many had to be written. */
+int  sess_write(Engine *e, const SessSnap *s, const char *dir, int *takes);
+/* 0, or an errno (ENOMEM: there isn't the memory for its takes beside what is loaded); the takes too. No lock */
+int  sess_read(Engine *e, const char *dir, SessLoad *l);
+extern long sess_room_kb;              /* tests: this much memory is free (-1: ask the system) */
 void sess_put(Engine *e, SessLoad *l); /* [lock] the tracks stopped, the undo steps gone */
 void sess_drop(SessLoad *l);
 int  sess_list(const char *root, SessInfo *out, int max);        /* newest first */

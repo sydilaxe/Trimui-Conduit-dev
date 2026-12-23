@@ -232,6 +232,7 @@ typedef struct {
     int clear_pending;         /* erase once the fade-out ends */
     volatile int decay_armed;  /* Decay: Always may degrade the loop (the UI saved an undo step first) */
     int dubbed;                /* an overdub wrote to it in this block */
+    uint32_t wrote;            /* counts every write to it, a fade's (Decay) too, which edit doesn't */
     int writing;               /* the loop was written last frame (overdub or decay) */
     Scatter sc;                /* audio thread */
     Stretch st;
@@ -409,7 +410,7 @@ typedef struct {
 } Take;
 int  eng_take_double(Engine *e, int t, Take *k);   /* t's loop twice over: 1, 0: nothing there, -1: too long, -2: too short */
 int  eng_take_copy(Engine *e, int from, Take *k);  /* 1, 0: nothing there */
-int  eng_take_load(Engine *e, Take *k, const float *st, int frames);   /* from samples: 1, 0: out of memory */
+int  eng_take_new(const Engine *e, Take *k);       /* an empty one, room for the longest take: 1, 0: out of memory */
 void eng_take_put(Engine *e, int t, Take *k);      /* [lock] undoable; k's buffer is the track's now */
 void eng_take_drop(Take *k);
 void eng_forget(Engine *e, int t);                 /* [lock] the track's undo and redo steps gone */

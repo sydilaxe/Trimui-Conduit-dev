@@ -41,7 +41,7 @@ void sess_snap(Engine *e, SessSnap *s)
     memset(s, 0, sizeof *s);
     for (int k = 0; k < CD_TRACKS; k++) {
         const Track *t = &e->trk[k];
-        s->buf[k] = t->buf; s->edit[k] = t->edit; s->len[k] = t->rec_state == ST_REC ? 0 : t->len; s->synced[k] = t->synced;
+        s->buf[k] = t->buf; s->edit[k] = t->edit; s->wrote[k] = t->wrote; s->len[k] = t->rec_state == ST_REC ? 0 : t->len; s->synced[k] = t->synced;
         s->phase0[k] = t->phase0; s->cyc_rec[k] = t->cyc_rec; s->cycles[k] = t->cycles;
         memcpy(s->t[k], t->p, sizeof s->t[k]);
     }
@@ -56,9 +56,42 @@ static void sync_dir(const char *dir)
     if (fd >= 0) { fsync(fd); close(fd); }
 }
 
-/* what the autosave's folder holds: the takes, and the files they were last written to */
-typedef struct { char file[CD_TRACKS][48]; float *buf[CD_TRACKS]; uint32_t edit[CD_TRACKS]; int len[CD_TRACKS]; } Held;
-static Held held;   /* only its thread uses it */
+/* what a session's folder holds: the takes, and the files they were last written to (or read from) */
+typedef struct {
+    char dir[PATHN], file[CD_TRACKS][48];
+    float *buf[CD_TRACKS]; uint32_t edit[CD_TRACKS], wrote[CD_TRACKS]; int len[CD_TRACKS];
+    int fades;   /* a loop that has only faded since (Decay) is as good as the same: the autosave's, or it would never rest */
+} Held;
+static Held held = { .fades = 1 };   /* the autosave's: only its thread uses it */
+static Held named;                   /* the session last saved or opened by name: only the UI thread's */
+
+/* the file in h's folder that is track k's take as it is now (on this track or, swapped since, another), whole; or NULL */
+static const char *held_file(const Held *h, const SessSnap *s, int k)
+{
+    for (int j = 0; j < CD_TRACKS; j++) {
+        if (!h->file[j][0] || h->buf[j] != s->buf[k] || h->edit[j] != s->edit[k] || h->len[j] != s->len[k]) continue;
+        if (!h->fades && h->wrote[j] != s->wrote[k]) continue;
+        char p[PATHN + 100]; struct stat st;
+        snprintf(p, sizeof p, "%s/%s", h->dir, h->file[j]);
+        if (!stat(p, &st) && st.st_size == 44 + (off_t)s->len[k] * 8) return h->file[j];
+    }
+    return NULL;
+}
+
+static void hold(Held *h, const SessSnap *s, char (*file)[48])
+{
+    memcpy(h->file, file, sizeof h->file);
+    memcpy(h->buf, s->buf, sizeof h->buf); memcpy(h->edit, s->edit, sizeof h->edit);
+    memcpy(h->wrote, s->wrote, sizeof h->wrote); memcpy(h->len, s->len, sizeof h->len);
+}
+
+/* h is about dir from now on: what it knew of another folder goes */
+static void hold_dir(Held *h, const char *dir)
+{
+    if (!strcmp(h->dir, dir)) return;
+    memset(h->file, 0, sizeof h->file);
+    snprintf(h->dir, sizeof h->dir, "%s", dir);
+}
 
 static int write_take(Engine *e, const SessSnap *s, int k, const char *path, int gentle)
 {
@@ -111,24 +144,23 @@ static void put_params(FILE *f, const char *pre, const float *t, const float *g,
     }
 }
 
-/* gentle: a pause between blocks. h: what dir holds already (NULL: not known) */
-static int write_to(Engine *e, const SessSnap *s, const char *dir, int gentle, Held *h)
+/* gentle: a pause between blocks. h: what dir holds already. takes: how many were written */
+static int write_to(Engine *e, const SessSnap *s, const char *dir, int gentle, Held *h, int *takes)
 {
+    hold_dir(h, dir);
+    *takes = 0;
     char p[PATHN + 100], q[PATHN + 100], file[CD_TRACKS][48] = { "" };
     if (mkdir(dir, 0775) && errno != EEXIST) return errno;
     int r = 0, made[CD_TRACKS] = { 0 };
     for (int k = 0; k < CD_TRACKS && !r; k++) {
         if (s->len[k] < 2) continue;
-        /* a take that is there already, on this track or (swapped since) another */
-        for (int j = 0; h && j < CD_TRACKS && !file[k][0]; j++)
-            if (h->file[j][0] && h->buf[j] == s->buf[k] && h->edit[j] == s->edit[k] && h->len[j] == s->len[k])
-                memcpy(file[k], h->file[j], sizeof file[k]);
-        if (file[k][0]) continue;
+        const char *there = held_file(h, s, k);
+        if (there) { memcpy(file[k], there, sizeof file[k]); continue; }
         struct stat st; int n = 1;
         do { snprintf(file[k], sizeof file[k], "take%d_%d.wav", k + 1, n++); snprintf(p, sizeof p, "%s/%s", dir, file[k]); }
         while (!stat(p, &st) && n < 100000);
         r = write_take(e, s, k, p, gentle);
-        made[k] = !r;
+        made[k] = !r; *takes += !r;
     }
     if (!r) {
         snprintf(p, sizeof p, "%s/session.txt.part", dir); snprintf(q, sizeof q, "%s/session.txt", dir);
@@ -165,14 +197,11 @@ static int write_to(Engine *e, const SessSnap *s, const char *dir, int gentle, H
     }
     sync_dir(dir);
     sweep(dir, file);
-    if (h) {
-        memcpy(h->file, file, sizeof file);
-        memcpy(h->buf, s->buf, sizeof h->buf); memcpy(h->edit, s->edit, sizeof h->edit); memcpy(h->len, s->len, sizeof h->len);
-    }
+    hold(h, s, file);
     return 0;
 }
 
-int sess_write(Engine *e, const SessSnap *s, const char *dir) { return write_to(e, s, dir, 0, NULL); }
+int sess_write(Engine *e, const SessSnap *s, const char *dir, int *takes) { int n; return write_to(e, s, dir, 0, &named, takes ? takes : &n); }
 
 static int key_id(const char *k, int track)
 {
@@ -181,6 +210,18 @@ static int key_id(const char *k, int track)
 }
 
 void sess_drop(SessLoad *l) { for (int k = 0; k < CD_TRACKS; k++) eng_take_drop(&l->k[k]); }
+
+long sess_room_kb = -1;
+
+/* the memory free for takes, in kB, less some for everything else; -1: not known */
+static long room_kb(void)
+{
+    long kb = sess_room_kb; char line[128];
+    FILE *f = kb < 0 ? fopen("/proc/meminfo", "r") : NULL;
+    while (f && kb < 0 && fgets(line, sizeof line, f)) if (sscanf(line, "MemAvailable: %ld", &kb) != 1) kb = -1;
+    if (f) fclose(f);
+    return kb < 0 ? -1 : kb > 65536 ? kb - 65536 : 0;
+}
 
 int sess_read(Engine *e, const char *dir, SessLoad *l)
 {
@@ -231,16 +272,20 @@ int sess_read(Engine *e, const char *dir, SessLoad *l)
     }
     fclose(f);
     if (!ours || !whole) return EINVAL;
+    /* the loops there now stay until the new ones are all read: is there room for both? (the system would sooner
+     * close Conduit than say no) */
+    long need = 0, room = room_kb();
+    for (int k = 0; k < CD_TRACKS; k++) if (file[k][0]) need += (frames[k] < e->trk[k].cap ? frames[k] : e->trk[k].cap) / 128;
+    if (room >= 0 && need > room) return ENOMEM;
+    snprintf(l->dir, sizeof l->dir, "%s", dir);
     for (int k = 0; k < CD_TRACKS; k++) {
         if (!file[k][0]) continue;
-        int n = 0;
         snprintf(p, sizeof p, "%s/%s", dir, file[k]);
-        float *b = wav_read(p, CD_SR, e->trk[k].cap, &n);
-        int ok = b && n > 1 && (n == frames[k] || (n == e->trk[k].cap && frames[k] > n));
-        if (ok) ok = eng_take_load(e, &l->k[k], b, n) ? 1 : -1;
-        free(b);
-        if (ok != 1) { sess_drop(l); return ok ? ENOMEM : access(p, R_OK) ? ENOENT : EIO; }
         Take *t = &l->k[k];
+        if (!eng_take_new(e, t)) { sess_drop(l); return ENOMEM; }
+        int n = t->len = wav_into(p, CD_SR, t->buf, e->trk[k].cap);
+        if (n < 2 || (n != frames[k] && !(n == e->trk[k].cap && frames[k] > n))) { sess_drop(l); return access(p, R_OK) ? ENOENT : EIO; }
+        if (n == frames[k]) memcpy(l->file[k], file[k], sizeof l->file[k]);
         t->synced = syn[k] && cr[k] > 1 && cy[k] > 0;
         if (t->synced) { t->phase0 = ph[k]; t->cyc_rec = cr[k]; t->cycles = cy[k]; }
         t->ls = l->t[k][P_LOOP_START]; t->le = l->t[k][P_LOOP_END];
@@ -263,6 +308,9 @@ void sess_put(Engine *e, SessLoad *l)
     memcpy(e->scene, l->scene, sizeof e->scene);
     e->scene_cur = l->scene_cur; e->scene_req = -1;
     eng_set_bar(e, l->cyc);
+    /* its folder holds these takes: saving it again needn't write them */
+    SessSnap s; sess_snap(e, &s);
+    hold_dir(&named, l->dir); hold(&named, &s, l->file);
 }
 
 static int newer(const void *a, const void *b)
@@ -324,7 +372,7 @@ static void *auto_thread(void *u)
         int hurry = A.quit;
         pthread_mutex_unlock(&A.mx);
         double t0 = eng_clock();
-        int r = write_to(A.e, &A.job, A.dir, !hurry, &held);
+        int n, r = write_to(A.e, &A.job, A.dir, !hurry, &held, &n);
         float took = (float)(eng_clock() - t0);
         pthread_mutex_lock(&A.mx);
         A.err = r; A.secs = took;
@@ -348,7 +396,7 @@ int sess_auto_begin(Engine *e, const char *root)
         }
         had = !rename(from, to); sync_dir(root);
     }
-    memset(&held, 0, sizeof held);
+    held.dir[0] = 0;
     A.e = e; snprintf(A.dir, sizeof A.dir, "%s", from);
     A.quit = A.busy = A.fresh = A.wrote = 0;
     A.on = !pthread_create(&A.th, NULL, auto_thread, NULL);

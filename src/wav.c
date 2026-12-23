@@ -81,75 +81,111 @@ int wav_write(const char *path, const float *st, int frames, int rate, int bits)
     return r;
 }
 
-float *wav_read(const char *path, int dst_rate, int max_frames, int *out_frames)
+/* ---- reading: a block of the file at a time, so a long take needs room for itself and nothing more */
+
+typedef struct {
+    FILE *f; int fmt, ch, rate, bits, fs;   /* fs: a frame's bytes */
+    long n, at;                             /* the frames there are, and read so far */
+    uint8_t *raw; int per, have, next;      /* the block: its room, what is in it, the next one out */
+} WavIn;
+
+static void in_close(WavIn *w) { if (w->f) fclose(w->f); free(w->raw); }
+
+static int in_open(WavIn *w, const char *path)
 {
-    *out_frames = 0;
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    uint8_t h[12];
-    if (fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) { fclose(f); return NULL; }
-    int fmt = 0, ch = 0, rate = 0, bits = 0;
-    uint8_t *raw = NULL; uint32_t rawlen = 0;
-    uint8_t ck[8];
-    while (fread(ck, 1, 8, f) == 8) {
+    memset(w, 0, sizeof *w);
+    if (!(w->f = fopen(path, "rb"))) return -1;
+    uint8_t h[12], ck[8]; uint32_t len = 0; int found = 0;
+    if (fread(h, 1, 12, w->f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) return -1;
+    while (!found && fread(ck, 1, 8, w->f) == 8) {
         uint32_t sz = get32(ck + 4);
         if (!memcmp(ck, "fmt ", 4) && sz >= 16 && sz < 256) {
             uint8_t b[256];
-            if (fread(b, 1, sz, f) != sz) break;
-            fmt = get16(b); ch = get16(b + 2); rate = (int)get32(b + 4); bits = get16(b + 14);
-            if (fmt == 0xFFFE && sz >= 26) fmt = get16(b + 24);
-            if (sz & 1) fgetc(f);
+            if (fread(b, 1, sz, w->f) != sz) return -1;
+            w->fmt = get16(b); w->ch = get16(b + 2); w->rate = (int)get32(b + 4); w->bits = get16(b + 14);
+            if (w->fmt == 0xFFFE && sz >= 26) w->fmt = get16(b + 24);
+            if (sz & 1) fgetc(w->f);
         } else if (!memcmp(ck, "data", 4)) {
-            long cur = ftell(f); fseek(f, 0, SEEK_END); long end = ftell(f); fseek(f, cur, SEEK_SET);
-            if (sz == 0 || sz > (uint32_t)(end - cur)) sz = (uint32_t)(end - cur);  /* streamed/truncated files */
-            raw = malloc(sz ? sz : 1);
-            if (!raw) break;
-            rawlen = (uint32_t)fread(raw, 1, sz, f);
-            break;
-        } else {
-            if (fseek(f, sz + (sz & 1), SEEK_CUR)) break;
-        }
+            long cur = ftell(w->f); fseek(w->f, 0, SEEK_END); long end = ftell(w->f); fseek(w->f, cur, SEEK_SET);
+            len = sz == 0 || sz > (uint32_t)(end - cur) ? (uint32_t)(end - cur) : sz;  /* streamed/truncated files */
+            found = 1;
+        } else if (fseek(w->f, sz + (sz & 1), SEEK_CUR)) return -1;
     }
-    fclose(f);
-    int bps = bits / 8;
-    if (!raw || ch < 1 || rate < 1000 || bps < 1 || !(fmt == 1 || fmt == 3) ||
-        (fmt == 3 && bits != 32 && bits != 64)) { free(raw); return NULL; }
-    long n = rawlen / (uint32_t)(ch * bps);
-    if (n < 1) { free(raw); return NULL; }
+    if (!found || w->ch < 1 || w->rate < 1000) return -1;
+    if (w->fmt == 1 ? w->bits != 8 && w->bits != 16 && w->bits != 24 && w->bits != 32 : w->fmt != 3 || (w->bits != 32 && w->bits != 64)) return -1;
+    w->fs = w->ch * (w->bits / 8);
+    w->n = (long)(len / (uint32_t)w->fs);
+    w->per = 65536 / w->fs > 0 ? 65536 / w->fs : 1;
+    return w->n > 0 && (w->raw = malloc((size_t)w->per * (size_t)w->fs)) ? 0 : -1;
+}
 
-    /* decode to stereo float at source rate */
-    float *src = malloc((size_t)n * 2 * sizeof(float));
-    if (!src) { free(raw); return NULL; }
-    for (long i = 0; i < n; i++)
-        for (int c = 0; c < 2; c++) {
-            const uint8_t *p = raw + (size_t)(i * ch + (c < ch ? c : 0)) * bps;
-            float v;
-            if (fmt == 3 && bits == 32) memcpy(&v, p, 4);
-            else if (fmt == 3) { double d; memcpy(&d, p, 8); v = (float)d; }
-            else if (bits == 8) v = (p[0] - 128) / 128.f;
-            else if (bits == 16) v = (int16_t)get16(p) / 32768.f;
-            else if (bits == 24) v = (int32_t)((uint32_t)p[0] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 24) / 2147483648.f;
-            else v = (int32_t)get32(p) / 2147483648.f;
-            src[2 * i + c] = v;
-        }
-    free(raw);
-    if (rate == dst_rate) {
-        if (n > max_frames) n = max_frames;
-        *out_frames = (int)n;
-        return src;
+/* the next frame, as stereo; 0: no more */
+static int in_frame(WavIn *w, float *o)
+{
+    if (w->at >= w->n) return 0;
+    if (w->next >= w->have) {
+        w->have = (int)fread(w->raw, (size_t)w->fs, (size_t)(w->n - w->at < w->per ? w->n - w->at : w->per), w->f); w->next = 0;
+        if (w->have < 1) { w->n = w->at; return 0; }
     }
-    /* linear resample */
-    double ratio = (double)rate / dst_rate;
-    long m = (long)(n / ratio);
-    if (m > max_frames) m = max_frames;
-    float *dst = malloc((size_t)(m > 0 ? m : 1) * 2 * sizeof(float));
-    if (!dst) { free(src); return NULL; }
-    for (long i = 0; i < m; i++) {
-        double sp = i * ratio; long a = (long)sp; float fr = (float)(sp - a);
-        long b = a + 1 < n ? a + 1 : a;
-        for (int c = 0; c < 2; c++) dst[2 * i + c] = src[2 * a + c] * (1 - fr) + src[2 * b + c] * fr;
+    const uint8_t *fr = w->raw + (size_t)w->next * (size_t)w->fs;
+    for (int c = 0; c < 2; c++) {
+        const uint8_t *p = fr + (c < w->ch ? c : 0) * (w->bits / 8);
+        if (w->fmt == 3 && w->bits == 32) memcpy(&o[c], p, 4);
+        else if (w->fmt == 3) { double d; memcpy(&d, p, 8); o[c] = (float)d; }
+        else if (w->bits == 8) o[c] = (p[0] - 128) / 128.f;
+        else if (w->bits == 16) o[c] = (int16_t)get16(p) / 32768.f;
+        else if (w->bits == 24) o[c] = (int32_t)((uint32_t)p[0] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 24) / 2147483648.f;
+        else o[c] = (int32_t)get32(p) / 2147483648.f;
     }
-    free(src);
-    *out_frames = (int)m;
+    w->next++; w->at++;
+    return 1;
+}
+
+/* the frames it comes to at dst_rate */
+static long in_len(const WavIn *w, int dst_rate, int max)
+{
+    long m = w->rate == dst_rate ? w->n : (long)(w->n / ((double)w->rate / dst_rate));
+    return m > max ? max : m;
+}
+
+/* m frames of it at dst_rate: how many there were */
+static int in_fill(WavIn *w, int dst_rate, float *dst, long m)
+{
+    long i = 0;
+    if (w->rate == dst_rate) {
+        while (i < m && in_frame(w, dst + 2 * i)) i++;
+        return (int)i;
+    }
+    /* linear resample: between frame a and the one after it (at the end, itself) */
+    double ratio = (double)w->rate / dst_rate;
+    float A[2] = { 0, 0 }, B[2];
+    long a = 0;
+    if (!in_frame(w, A)) return 0;
+    if (!in_frame(w, B)) memcpy(B, A, sizeof B);
+    for (; i < m; i++) {
+        double sp = i * ratio; long to = (long)sp; float fr = (float)(sp - to);
+        for (; a < to; a++) { memcpy(A, B, sizeof A); if (!in_frame(w, B) && a + 1 >= w->n) return (int)i; }
+        for (int c = 0; c < 2; c++) dst[2 * i + c] = A[c] * (1 - fr) + B[c] * fr;
+    }
+    return (int)i;
+}
+
+int wav_into(const char *path, int dst_rate, float *dst, int max_frames)
+{
+    WavIn w;
+    int n = in_open(&w, path) ? 0 : in_fill(&w, dst_rate, dst, in_len(&w, dst_rate, max_frames));
+    in_close(&w);
+    return n;
+}
+
+float *wav_read(const char *path, int dst_rate, int max_frames, int *out_frames)
+{
+    WavIn w; float *dst = NULL;
+    *out_frames = 0;
+    if (!in_open(&w, path)) {
+        long m = in_len(&w, dst_rate, max_frames);
+        if ((dst = malloc((size_t)(m > 0 ? m : 1) * 2 * sizeof(float)))) *out_frames = in_fill(&w, dst_rate, dst, m);
+    }
+    in_close(&w);
     return dst;
 }

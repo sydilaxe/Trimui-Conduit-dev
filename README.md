@@ -571,7 +571,8 @@ shows the last MIDI message received.
 ### Sessions
 
 **FILES → Save the session** keeps the four loops exactly as they are, with their settings, the bar, the effects and the
-scenes, under a name you choose; the same name again saves over it. Choosing a session with **A** (twice, when there are
+scenes, under a name you choose; the same name again saves over it, writing only the loops that changed since it was
+saved or opened. Choosing a session with **A** (twice, when there are
 loops that would go) opens it, stopped: START plays. **Y** twice deletes it. Undo steps, devices and the
 input's settings aren't part of it.
 
@@ -582,7 +583,8 @@ start keeps it as **LAST**, until the start after that; set to *Reopen*, Conduit
 written whole before it replaces the old one.
 
 Sessions are folders in `recordings/_sessions/`: a text file and a 32-bit float WAV for each loop. A full
-two-minute loop is 46 MB.
+two-minute loop is 46 MB. The loops you have stay until the new ones are all read, so opening needs memory for
+both: if there isn't enough, Conduit says so and leaves yours as they are.
 
 ### Saving
 

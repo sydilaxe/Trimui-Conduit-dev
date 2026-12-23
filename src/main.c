@@ -1430,10 +1430,12 @@ static void session_save(void)
     SessSnap *s = malloc(sizeof *s);
     if (!s) { toast(1, "Save failed: out of memory"); return; }
     aud_lock(); sess_snap(&G.eng, s); aud_unlock();
-    int r = sess_write(&G.eng, s, dir);
+    int n = 0; double t0 = eng_clock();
+    int r = sess_write(&G.eng, s, dir, &n);
     free(s);
     if (r) { toast(1, "Save failed: %s", r < 0 ? "a loop changed meanwhile, try again" : strerror(r)); return; }
     snprintf(G.sess_name, sizeof G.sess_name, "%.*s", NP_NAME_MAX, to);
+    perf_log("NOTE", "session: %d loop%s written in %.1f s", n, n == 1 ? "" : "s", eng_clock() - t0);
     toast(0, "Session saved: %s", to);
     scan_files();
 }
@@ -1445,8 +1447,15 @@ static int session_open(const char *name)
     busy_note("Opening the session...");
     SessLoad *l = malloc(sizeof *l);
     int r = l ? sess_read(&G.eng, dir, l) : ENOMEM;
+    if (l && r == ENOMEM) {
+        /* the undo steps go when it opens: their memory may be enough */
+        aud_lock(); for (int k = 0; k < CD_TRACKS; k++) eng_forget(&G.eng, k); aud_unlock();
+        eng_ui_tick(&G.eng);
+        r = sess_read(&G.eng, dir, l);
+    }
     if (r) {
-        toast(1, "Can't open %s: %s", name, r == EINVAL ? "it isn't whole" : strerror(r));
+        if (r == ENOMEM) toast(1, "Not enough memory to open %s: restart Conduit, then open it first", name);
+        else toast(1, "Can't open %s: %s", name, r == EINVAL ? "it isn't whole" : strerror(r));
         free(l);
         return 0;
     }
