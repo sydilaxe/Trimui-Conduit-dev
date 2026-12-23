@@ -4508,6 +4508,7 @@ int main(int argc, char **argv)
     perf_where("closing");
 
     save_cfg();
+    if (G.bio) ua_set_ipad(0);   /* gives the clock link its port back: before midi_stop, which ends the link */
     midi_stop();
     if (G.auto_on) { for (int k = 0; k < CD_TRACKS; k++) trk(k)->overdub = 0; SDL_Delay(30); }
     if (G.bio) ua_stop();

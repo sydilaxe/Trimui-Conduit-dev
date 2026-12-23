@@ -3,8 +3,10 @@
 #include "../src/dsp.h"
 #include "../src/wav.h"
 #include "../src/midi.h"
-#include "../src/link.h"
+#include "../lib/brickio/link.h"
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -834,6 +836,54 @@ static void test_link_sync(void)
         T(found == 1 && ld[0].bus == 1 && ld[0].dev == 5 && ld[0].ep == 2,
           "link: a linked Brick found on the hub, the mass-storage gadget with its ids passed over");
     }
+}
+
+/* the reader has the port open (its names say so) within a few seconds, or has let it go */
+static int port_is(const char *want)
+{
+    char names[64] = "";
+    for (int i = 0; i < 300; i++, usleep(10000)) { midi_devices(names, sizeof names); if (!strcmp(names, want)) return 1; }
+    return 0;
+}
+
+/* USB MIDI: OFF for one interface: its port let go and not opened again, and taken back when it's on */
+static void test_midi_ignore(void)
+{
+    char dir[] = "build/fakesnd-XXXXXX", p[2][100], ports[208], cmd[400];
+    if (!mkdtemp(dir)) { T(0, "USB MIDI off: a stand-in sound card"); return; }
+    /* two cards: one to leave alone, one not */
+    snprintf(cmd, sizeof cmd, "mkdir -p %s/card91 %s/card92 && echo 368e:0018 > %s/card91/usbid && echo 0582:012a > %s/card92/usbid",
+             dir, dir, dir, dir);
+    int fd[2] = { -1, -1 };
+    int ok = system(cmd) == 0;
+    for (int i = 0; i < 2; i++) {
+        snprintf(p[i], sizeof p[i], "%s/midiC%dD0", dir, 91 + i);
+        ok = ok && mkfifo(p[i], 0600) == 0 && (fd[i] = open(p[i], O_RDWR | O_NONBLOCK)) >= 0;
+    }
+    snprintf(ports, sizeof ports, "%s:%s", p[0], p[1]);
+    setenv("CONDUIT_MIDI_DEV", ports, 1);
+    setenv("CONDUIT_ASOUND", dir, 1);
+    setenv("CONDUIT_LINK", "0", 1);
+    static Engine e;   /* (only its clock events are touched, and none come) */
+    midi_ignore("368E:0018", 1);   /* before the start, as audio.txt is read */
+    ok = ok && midi_start(&e) == 0;
+    T(ok && port_is("midiC92D0"), "USB MIDI off, as audio.txt has it: that interface isn't opened, the other is");
+    midi_ignore("368e:0018", 0);
+    T(ok && port_is("midiC92D0, midiC91D0"), "USB MIDI on again: its port is opened");
+    MidiMsg m;
+    const uint8_t cc[] = { 0xB0, 7, 99 };
+    int got = 0;
+    ok = ok && write(fd[0], cc, 3) == 3;
+    for (int i = 0; i < 100 && !got; i++, usleep(10000)) got = midi_poll(&m) && m.type == MM_CC && m.num == 7 && m.val == 99;
+    T(got, "USB MIDI on again: a CC comes in");
+    midi_ignore("368e:0018", 1);
+    int gone = port_is("midiC92D0");
+    usleep(2300000);   /* past the next look for devices */
+    T(ok && gone && port_is("midiC92D0"), "USB MIDI off: its port is let go and stays so, the other is kept");
+    midi_stop();
+    midi_ignore("368e:0018", 0);
+    unsetenv("CONDUIT_MIDI_DEV"), unsetenv("CONDUIT_ASOUND"), unsetenv("CONDUIT_LINK");
+    for (int i = 0; i < 2; i++) if (fd[i] >= 0) close(fd[i]);
 }
 
 static void test_midi_parse(void)
@@ -1913,6 +1963,7 @@ int main(void)
     test_mixdown();
     test_midi_clock();
     test_midi_parse();
+    test_midi_ignore();
     test_link_sync();
     test_fx_send();
     test_warm_clip();
