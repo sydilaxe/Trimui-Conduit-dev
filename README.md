@@ -271,9 +271,9 @@ click; on a synced track the window keeps its place in the bar.
 
 The screen is laid out like a row of raw-aluminium pedals: the four track
 lanes fill a plate of their own, and each settings pop-up is a plate that comes
-up over them, its pages' tabs along the top and its settings in titled columns with stamped names (two short settings
+up over them, its pages' tabs along the top and its settings in titled columns with their names in black (two short settings
 often share a row). A setting is a black knob in one of three sizes, as on the pedals (big for a column's main
-setting, small for trims like *Fine* and *Rotate*; its value on tape over it, its name stamped under it), a
+setting, small for trims like *Fine* and *Rotate*; its value on tape over it, its name under it), a
 selector knob for a list of choices (Filter, Channels, Slice), or a mini toggle
 for on / off and two- or three-way choices (1 / 0, Sync / Free). The light shows
 what's going on: each track's lamp, in a ring of LEDs going round with its loop,

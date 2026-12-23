@@ -343,7 +343,7 @@ typedef struct { uint8_t type, ch, num, hi; } Bind;                      /* type
 
 typedef struct {
     Engine eng;
-    SDL_Window *win; SDL_Renderer *ren; SDL_Texture *font;
+    SDL_Window *win; SDL_Renderer *ren;
     SDL_AudioDeviceID out_dev, in_dev;
     char in_name[256], out_name[256];      /* "" = system default */
     char in_open[256], out_open[256];       /* what is actually open */
@@ -2398,7 +2398,7 @@ static void log_engine(void)
 
 /* ----------------------------------------------------------- drawing */
 
-/* the look (TrimFX's): raw sandblasted aluminium plates on a dark board, hand-stamped
+/* the look (TrimFX's): raw sandblasted aluminium plates on a dark board, black
  * lettering, dark recessed windows for the waveforms and readouts on Dymo tape, and light
  * only where something is going on: jewel lamps and the tracks' rings */
 #define C_BG 0x0b0c0f        /* slots, the inside of a window */
@@ -2414,9 +2414,9 @@ static void log_engine(void)
 #define C_DUB 0xffd23a
 #define BOARD 0x15171d
 #define ALU 0xc4c6c7
-#define INK 0x26272a         /* stamped letters */
-#define INK_LIGHT 0xe9eaeb   /* the stamp's lit lower edge */
-#define INK_OFF 0x86898d     /* stamped, for a control that does nothing now */
+#define INK 0x08090a         /* the lettering */
+#define INK_LIGHT 0xe9eaeb   /* the lit lower edge of what is let into the metal */
+#define INK_OFF 0x44474b     /* the lettering of a control that does nothing now */
 #define PLATE_H_Y 4          /* the header's plate */
 #define PLATE_H_B 46
 #define PLATE_A_Y 50         /* the tracks' plate */
@@ -2433,23 +2433,14 @@ static uint32_t hash32(uint32_t x)
 
 static int text(int x, int y, Uint32 c, float scale, const char *s);
 
-/* hand-stamped letters: each one a little off line, pressed in (dark, with a lit lower edge) */
+/* lettering on the metal: capitals, in solid black, dead straight, so it can be read at arm's length */
 static int stamp_cw(float sc, int sp) { return (int)(FONT_CW * sc) + sp; }
 static int stamp_w(const char *s, float sc, int sp) { return (int)strlen(s) * stamp_cw(sc, sp) - sp; }
 static int stamp_ink(int x, int y, Uint32 ink, float sc, int sp, const char *s)
 {
     char ch[2] = { 0, 0 };
-    uint32_t seed = 0;
-    for (const char *q = s; *q; q++) seed = seed * 31 + (uint8_t)*q;
     int cw = stamp_cw(sc, sp);
-    for (int i = 0; s[i]; i++) {
-        if (s[i] == ' ') continue;
-        uint32_t h = hash32(seed + (uint32_t)i * 977u);
-        int dy = (int)(h % 4) - 1, dx = (int)((h >> 4) % 3) - 1;
-        ch[0] = (char)toupper((unsigned char)s[i]);   /* a stamp set has capitals only */
-        text(x + i * cw + dx + 1, y + dy + 1, INK_LIGHT, sc, ch);
-        text(x + i * cw + dx, y + dy, ink == INK && (h >> 9) % 5 == 0 ? 0x45474b : ink, sc, ch);
-    }
+    for (int i = 0; s[i]; i++) { ch[0] = (char)toupper((unsigned char)s[i]); text(x + i * cw, y, ink, sc, ch); }
     return stamp_w(s, sc, sp);
 }
 static int stamp(int x, int y, float sc, int sp, const char *s) { return stamp_ink(x, y, INK, sc, sp, s); }
@@ -2617,16 +2608,46 @@ static void make_bg(void)
     free(px);
 }
 
+/* the font at one size, scaled down from the big atlas once, each dot the average of what it covers (scaled as it is
+ * drawn, whole rows and columns of a letter are left out and its thin strokes go) */
+static SDL_Texture *font_at(int cw, int ch)
+{
+    static struct { int cw, ch; SDL_Texture *t; } have[24];
+    int n = 0;
+    for (; n < 24 && have[n].t; n++) if (have[n].cw == cw && have[n].ch == ch) return have[n].t;
+    if (n == 24) return have[0].t;
+    Uint32 *px = malloc((size_t)cw * FONT_COUNT * (size_t)ch * 4);
+    if (!px) return have[0].t;
+    const int sw = FONT_CW * FONT_X, sh = FONT_CH * FONT_X;
+    float kx = (float)sw / cw, ky = (float)sh / ch;
+    for (int g = 0; g < FONT_COUNT; g++)
+        for (int y = 0; y < ch; y++)
+            for (int x = 0; x < cw; x++) {
+                float x0 = x * kx, x1 = x0 + kx, y0 = y * ky, y1 = y0 + ky, sum = 0;
+                for (int j = (int)y0; j < sh && j < y1; j++)
+                    for (int i = (int)x0; i < sw && i < x1; i++)
+                        sum += (fminf(x1, i + 1) - fmaxf(x0, i)) * (fminf(y1, j + 1) - fmaxf(y0, j)) * font_atlas[j * FONT_ATLAS_W + g * sw + i];
+                float a = sum / (kx * ky) * 1.3f;   /* (a little heavier: a thin stroke is still solid) */
+                px[y * cw * FONT_COUNT + g * cw + x] = (Uint32)(a > 255 ? 255 : a) << 24 | 0xFFFFFF;
+            }
+    SDL_Texture *t = SDL_CreateTexture(G.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, cw * FONT_COUNT, ch);
+    if (t) { SDL_UpdateTexture(t, NULL, px, cw * FONT_COUNT * 4); SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND); }
+    free(px);
+    have[n].cw = cw; have[n].ch = ch; have[n].t = t;
+    return t;
+}
+
 static int text(int x, int y, Uint32 c, float scale, const char *s)
 {
-    SDL_SetTextureColorMod(G.font, c >> 16, (c >> 8) & 255, c & 255);
     int cw = (int)(FONT_CW * scale), ch = (int)(FONT_CH * scale), x0 = x;
+    SDL_Texture *t = font_at(cw, ch);
+    SDL_SetTextureColorMod(t, c >> 16, (c >> 8) & 255, c & 255);
     for (; *s; s++) {
         int g = (unsigned char)*s - FONT_FIRST;
         if (g < 0 || g >= FONT_COUNT) g = '?' - FONT_FIRST;
         if (g) {
-            SDL_Rect src = { g * FONT_CW, 0, FONT_CW, FONT_CH }, dst = { x, y, cw, ch };
-            SDL_RenderCopy(G.ren, G.font, &src, &dst);
+            SDL_Rect src = { g * cw, 0, cw, ch }, dst = { x, y, cw, ch };
+            SDL_RenderCopy(G.ren, t, &src, &dst);
         }
         x += cw;
     }
@@ -2650,16 +2671,6 @@ static void fit(char *out, size_t sz, const char *s, int maxch)
     int n = (int)strlen(s);
     if (n <= maxch) snprintf(out, sz, "%s", s);
     else snprintf(out, sz, "%.*s...", maxch - 3, s);
-}
-
-static void make_font(void)
-{
-    Uint32 *px = malloc((size_t)FONT_ATLAS_W * FONT_CH * 4);
-    for (int i = 0; i < FONT_ATLAS_W * FONT_CH; i++) px[i] = (Uint32)font_atlas[i] << 24 | 0xFFFFFF;
-    G.font = SDL_CreateTexture(G.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, FONT_ATLAS_W, FONT_CH);
-    SDL_UpdateTexture(G.font, NULL, px, FONT_ATLAS_W * 4);
-    SDL_SetTextureBlendMode(G.font, SDL_BLENDMODE_BLEND);
-    free(px);
 }
 
 static void update_peaks(int k)
@@ -2958,7 +2969,7 @@ static void draw_lane(int k)
     }
     char nb[4]; snprintf(nb, sizeof nb, "%d", k + 1);
     stamp(22, y + 4, 1.5f, 0, nb);
-    stamp(22, y + LANE_H - 20, 0.6f, 1, st);
+    stamp(22, y + LANE_H - 23, 0.8f, 1, st);
     int lit = sc != C_DIM;
     int ls, le; float frac = 0;
     if (t->rec_state == ST_REC) frac = 1;
@@ -2968,7 +2979,7 @@ static void draw_lane(int k)
     int rcx = 54, rcy = y + LANE_H / 2 + 6, rr = 24, lr = 9;
     lamp_ring(rcx, rcy, rr, 20, frac, sc, lit && (t->playing || t->rec_state == ST_REC));
     lamp(rcx, rcy, lr, sc, lit);
-    if (t->p[P_MUTE] > 0.5f) stamp_ink(72, y + 4, C_REC, 0.7f, 0, "M");
+    if (t->p[P_MUTE] > 0.5f) stamp_ink(72, y + 4, 0xc0140c, 0.9f, 0, "M");
     if (G.xy_on) {
         /* the X/Y mix's gain for this track */
         int bh = LANE_H - 8, gh = (int)(bh * t->xy + 0.5f);
@@ -4288,7 +4299,6 @@ int main(int argc, char **argv)
     /* MustardOS: the screen can stay dark once the window is up; mux_launch.sh points this at wake_screen.sh */
     { const char *wake = getenv("CONDUIT_SCREEN_WAKE");
       if (wake && *wake) { char cmd[600]; snprintf(cmd, sizeof cmd, "'%s' >/dev/null 2>&1 &", wake); if (system(cmd)) {} } }
-    make_font();
     make_lamps();
     make_knob();
     make_bg();
@@ -4358,7 +4368,7 @@ int main(int argc, char **argv)
     if (G.in_dev) SDL_CloseAudioDevice(G.in_dev);
     if (G.out_dev) SDL_CloseAudioDevice(G.out_dev);
     auto_close();
-    SDL_DestroyTexture(G.font); SDL_DestroyRenderer(G.ren); SDL_DestroyWindow(G.win);
+    SDL_DestroyRenderer(G.ren); SDL_DestroyWindow(G.win);
     SDL_Quit();
     eng_free(&G.eng);
     perf_close(test ? (rc ? "the self-test failed" : "the self-test passed") : G.quit_why ? G.quit_why : "closed");
