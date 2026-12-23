@@ -18,6 +18,7 @@
 #include "namepop.h"    /* lib/brickio: the name pop-up (name a save, and the folder it goes in) */
 #include "samplefs.h"   /* lib/brickio: sample names, folders and listing, the same in every app */
 #include "route.h"      /* the routing page (lib/brickio uaroute): brickio's channels to and from the engine's lanes */
+#include "safefile.h"   /* lib/brickio: a file saved whole or not at all */
 #include "plat.h"       /* lib/brickio: the firmware (MustardOS or NextUI) and its board */
 
 #include <ctype.h>
@@ -634,8 +635,9 @@ static void load_cfg(void)
 
 static void save_cfg(void)
 {
-    FILE *f = fopen(G.cfg_path, "w");
-    if (!f) return;
+    SafeFile sf;
+    FILE *f = safe_open(&sf, G.cfg_path);
+    if (!f) { perf_log("NOTE", "the settings weren't saved to %s: %s", G.cfg_path, strerror(errno)); return; }
     fprintf(f, "# Conduit settings (edit while the app is closed)\n");
     fprintf(f, "in_device=%s\nout_device=%s\nswap_ab=%d\n", G.in_name, G.out_name, G.swap_ab);
     fprintf(f, "# audio_path=brickio (straight to a USB interface; its choices in audio.txt) or sdl (the old path: in_device, out_device)\n");
@@ -651,7 +653,8 @@ static void save_cfg(void)
     }
     fprintf(f, "# raw joystick buttons (used only without an SDL controller mapping)\n");
     for (int a = 0; a < A_N; a++) fprintf(f, "joy_%s=%d\n", ACT_KEY[a], G.joy_map[a]);
-    fclose(f);
+    /* (only on the way out, so it can wait for the card) */
+    if (!safe_close(&sf, 1)) perf_log("NOTE", "the settings weren't saved to %s (the old ones are kept): %s", G.cfg_path, strerror(errno));
 }
 
 /* ------------------------------------------------------------- audio */
