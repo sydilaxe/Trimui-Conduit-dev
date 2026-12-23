@@ -15,3 +15,5 @@ int wav_close(WavOut *w, int keep);
 /* Read a WAV (PCM 8/16/24/32, float 32/64, mono..N channels, extensible),
  * convert to stereo float at dst_rate. Returns malloc'd buffer or NULL. */
 float *wav_read(const char *path, int dst_rate, int max_frames, int *out_frames);
+/* The same, into dst (room for max_frames): the frames read, 0 when it can't be. */
+int wav_into(const char *path, int dst_rate, float *dst, int max_frames);

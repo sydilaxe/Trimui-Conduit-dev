@@ -1674,6 +1674,7 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                 t->writing = writing;
                 if (writing && t->overdub) t->dubbed = 1;
                 if (writing) {
+                    t->wrote++;
                     float wl = t->overdub ? il : 0.f, wr = t->overdub ? ir : 0.f;
                     double pp = wrap(t->pos - t->od_comp * c->speed, ls, L);
                     int idx = (int)pp; if (idx >= end) idx = end - 1;
@@ -1997,19 +1998,11 @@ int eng_redo(Engine *e, int ti)
 
 void eng_take_drop(Take *k) { free(k->buf); k->buf = NULL; }
 
-static int take_new(const Engine *e, Take *k)
+int eng_take_new(const Engine *e, Take *k)
 {
     memset(k, 0, sizeof *k);
     k->le = 1.f; k->from = -1; k->playing = 1;
     return (k->buf = take_buf(&e->trk[0])) != NULL;
-}
-
-int eng_take_load(Engine *e, Take *k, const float *st, int frames)
-{
-    if (!take_new(e, k)) return 0;
-    k->len = frames > e->trk[0].cap ? e->trk[0].cap : frames;
-    memcpy(k->buf, st, take_bytes(k->len));
-    return 1;
 }
 
 int eng_take_double(Engine *e, int ti, Take *k)
@@ -2020,7 +2013,7 @@ int eng_take_double(Engine *e, int ti, Take *k)
     int L = le - xf - ls;
     if (L < 4 * CD_XFADE) return -2;
     if (2 * (long)L + CD_XFADE > t->cap) return -1;
-    if (!take_new(e, k)) return 0;
+    if (!eng_take_new(e, k)) return 0;
     /* the window as it plays, seam and all, twice, and its start again for the new seam */
     for (int i = 0; i < 2 * L + CD_XFADE; i++) loop_val(t->buf, ls, le, xf, ls + i % L, &k->buf[2 * i], &k->buf[2 * i + 1]);
     k->len = 2 * L + CD_XFADE;
@@ -2033,7 +2026,7 @@ int eng_take_double(Engine *e, int ti, Take *k)
 int eng_take_copy(Engine *e, int from, Take *k)
 {
     const Track *t = &e->trk[from];
-    if (!eng_track_has(e, from) || !take_new(e, k)) return 0;
+    if (!eng_track_has(e, from) || !eng_take_new(e, k)) return 0;
     k->len = t->len;
     memcpy(k->buf, t->buf, take_bytes(k->len));
     k->synced = t->synced; k->phase0 = t->phase0; k->cyc_rec = t->cyc_rec; k->cycles = t->cycles;
@@ -2139,7 +2132,7 @@ int eng_capture_take(Engine *e, const CapReq *r, Take *k)
         a = first > a + CD_SR / 100 ? first - CD_SR / 100 : a;
     }
     if (b - a > (uint64_t)e->trk[r->trk].cap) a = b - (uint64_t)e->trk[r->trk].cap;
-    if (b - a < MIN_TAKE || !take_new(e, k)) return 0;
+    if (b - a < MIN_TAKE || !eng_take_new(e, k)) return 0;
     float pk = 0;
     k->len = (int)(b - a);
     for (int i = 0; i < k->len; i++)

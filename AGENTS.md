@@ -30,7 +30,8 @@ Whole takes (multiply, copy, capture, a session's) are made aside as a `Take`, w
 read a take from any thread but the UI's, and check `Track.edit` (a new number whenever the take changes). Freed
 buffers go through `bury`, never `free` under the audio lock. Anything added to a track's or the mix's sound goes in
 `eng_mix_render` as well as `eng_render_mc`.
-`src/session.c` writes sessions and the autosave (its own thread) into `recordings/_sessions/`. A new setting is saved with
+`src/session.c` writes sessions and the autosave (its own thread) into `recordings/_sessions/`. It writes only the takes
+that changed (`Held`): anything new that writes to a take's samples must give it a new `Track.edit`, or count `Track.wrote`. A new setting is saved with
 a session when `sess_param` says so, and with a scene when `eng_scene_param` does; both use the `PKEY` names, so never
 rename one.
 

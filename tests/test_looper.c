@@ -3,6 +3,7 @@
  * tempo with its metronome and count-in, time-stretch, the tracks' EQ and the glue compressor (ASan/UBSan). */
 #include "../src/dsp.h"
 #include "../src/session.h"
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -293,13 +294,13 @@ static void test_session(void)
 {
     for (int i = 0; i < P_COUNT; i++) { snprintf(nbuf[i], sizeof nbuf[i], "k%d", i); names[i] = nbuf[i]; }
     sess_setup(names, same);
-    char root[] = "/tmp/conduit_sess_XXXXXX", dir[200], p[300]; if (!mkdtemp(root)) { T(0, "session: a folder"); return; }
+    char root[] = "/tmp/conduit_sess_XXXXXX", dir[200], p[600]; if (!mkdtemp(root)) { T(0, "session: a folder"); return; }
     snprintf(dir, sizeof dir, "%s/ONE", root);
     Engine *e = mk(5); e->p[P_TEMPO_ON] = 1; e->p[P_TEMPO] = 173.3f; load(e, 0, 48000, 220, 1.7f); load(e, 2, 30000, 330, 0.2f);
     e->trk[0].p[P_PITCH] = 3; e->trk[2].p[P_SC_MODE] = 2; e->trk[2].p[P_EQ_LOW] = 4.5f; e->p[P_DRIVE] = 0.35f; eng_scene_store(e, 1); e->trk[0].p[P_VOLUME] = 0.123f; e->p[P_IN_GAIN] = 6;
     run(e, 9600, NULL); e->trk[2].p[P_SYNC] = 1;
     static SessSnap s; static SessLoad l; sess_snap(e, &s);
-    T(sess_any(&s) && sess_steady(e) && !sess_write(e, &s, dir) && wavs(dir) == 2, "session: written, a WAV a take");
+    T(sess_any(&s) && sess_steady(e) && !sess_write(e, &s, dir, NULL) && wavs(dir) == 2, "session: written, a WAV a take");
     Engine *f = mk(5); load(f, 1, 9999, 100, 0.1f); f->trk[1].playing = 1;
     T(!sess_read(f, dir, &l) && l.tracks == 2, "session: read back"); sess_put(f, &l);
     int ok = 1; for (int k = 0; k < 4; k++) ok &= f->trk[k].len == e->trk[k].len && (!e->trk[k].len || (sum(f, k) == sum(e, k) && f->trk[k].synced == e->trk[k].synced && f->trk[k].phase0 == e->trk[k].phase0 && f->trk[k].cyc_rec == e->trk[k].cyc_rec)) && !memcmp(f->trk[k].p, e->trk[k].p, sizeof e->trk[k].p);
@@ -310,8 +311,23 @@ static void test_session(void)
     T(!eng_undo_count(f, 0) && !eng_undo_count(f, 1) && !f->trk[0].playing, "session: opens stopped, nothing to undo");
     eng_ui_tick(f);
     /* saved again over itself, then a save that fails: the one there stays */
-    T(!sess_write(e, &s, dir) && wavs(dir) == 2, "session: saved over, the old takes gone");
-    s.edit[2]++; T(sess_write(e, &s, dir) == -1 && wavs(dir) == 2 && !sess_read(f, dir, &l) && l.tracks == 2, "session: a save that fails leaves the one there"); sess_drop(&l);
+    T(!sess_write(e, &s, dir, NULL) && wavs(dir) == 2, "session: saved over, the old takes gone");
+    s.edit[2]++; T(sess_write(e, &s, dir, NULL) == -1 && wavs(dir) == 2 && !sess_read(f, dir, &l) && l.tracks == 2, "session: a save that fails leaves the one there"); sess_drop(&l);
+    /* saved again by name: only what changed is written, and an opened one's takes are there already */
+    int nw = -1; sess_snap(e, &s); T(!sess_write(e, &s, dir, &nw) && nw == 0 && wavs(dir) == 2, "session: nothing changed, nothing written");
+    eng_swap(e, 0, 1); sess_snap(e, &s); T(!sess_write(e, &s, dir, &nw) && nw == 0, "session: ... nor for a swap"); eng_swap(e, 0, 1);
+    load(e, 2, 31000, 200, 0.2f); sess_snap(e, &s); T(!sess_write(e, &s, dir, &nw) && nw == 1 && wavs(dir) == 2, "session: one loop changed, one written");
+    T(!sess_read(f, dir, &l), "session: ... reads back"); sess_put(f, &l); T(sum(f, 0) == sum(e, 0) && sum(f, 2) == sum(e, 2) && f->trk[2].len == 31000, "session: ... both as they are");
+    f->p[P_DRIVE] = 0.9f; f->trk[0].p[P_VOLUME] = 0.6f; sess_snap(f, &s); T(!sess_write(f, &s, dir, &nw) && nw == 0, "session: opened, only the mix changed: no loop written");
+    f->trk[0].p[P_DECAY] = 0.1f; f->trk[0].p[P_DECAY_MODE] = 1; f->trk[0].playing = 1; for (int i = 0; i < 5; i++) { eng_ui_tick(f); run(f, 4800, NULL); }
+    sess_snap(f, &s); T(!sess_write(f, &s, dir, &nw) && nw == 1, "session: a loop that has faded is written"); f->trk[0].playing = 0; f->trk[0].p[P_DECAY] = 0; run(f, 9600, NULL);
+    sess_snap(f, &s); snprintf(p, sizeof p, "%s/OTHER", root); T(!sess_write(f, &s, p, &nw) && nw == 2 && wavs(dir) == 2, "session: another name: all of it"); sess_delete(p);
+    T(!sess_write(f, &s, dir, &nw) && nw == 2, "session: ... and back to the first");
+    { DIR *d = opendir(dir); struct dirent *q; while (d && (q = readdir(d))) if (strstr(q->d_name, ".wav")) { snprintf(p, sizeof p, "%s/%s", dir, q->d_name); break; } if (d) closedir(d); if (truncate(p, 100)) {} }
+    T(!sess_write(f, &s, dir, &nw) && nw == 1 && !sess_read(f, dir, &l), "session: a take cut short on the card is written again"); sess_drop(&l);
+    sess_room_kb = 65536 + 300; T(sess_read(f, dir, &l) == ENOMEM && f->trk[0].len == e->trk[0].len, "session: no room for it: refused, what is loaded stays");
+    sess_room_kb = 65536 + 800; T(!sess_read(f, dir, &l), "session: just enough"); sess_drop(&l); sess_room_kb = -1;
+    eng_ui_tick(f);
     /* cut short: refused, not half opened */
     snprintf(p, sizeof p, "%s/session.txt", dir); struct stat st; stat(p, &st); if (truncate(p, st.st_size - 8)) {} T(sess_read(f, dir, &l) != 0, "session: a cut-off file is refused");
     T(!sess_delete(dir) && access(dir, F_OK), "session: deleted, its folder too");
