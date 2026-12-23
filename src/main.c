@@ -38,7 +38,7 @@
 #define SH 768
 /* the version: the default for plain builds; releases are built with VERSION=<tag> (see the Makefile) */
 #ifndef CONDUIT_VERSION
-#define CONDUIT_VERSION "1.0"
+#define CONDUIT_VERSION "1.5.1"
 #endif
 #define MAX_SECONDS 120
 #define MAX_DEVS 32
@@ -543,7 +543,8 @@ static void build_targets(void)
         snprintf(k, sizeof k, "t%d_reverb_send", t + 1); add_target(MT_PARAM, P_VERB_SEND, t, k, "Track %d reverb send", t + 1);
     }
     for (int id = 0; id < P_TRACK_N; id++) add_target(MT_PARAM, id, -1, PKEY[id], "Track: %s", PD[id].name);
-    for (int id = P_TRACK_N; id < P_COUNT; id++) add_target(MT_PARAM, id, -1, PKEY[id], "%s", PD[id].name);
+    for (int id = P_TRACK_N; id < P_MC; id++)   /* (P_MC on: the old multichannel settings, which the routing page replaced) */
+        add_target(MT_PARAM, id, -1, PKEY[id], "%s", PD[id].name);
     for (int i = 0; i < MAX_TARGETS; i++) memset(&G.bind[i], 0, sizeof G.bind[i]);
     G.learn = -1;
 }
@@ -3006,7 +3007,7 @@ static void draw_lane(int k)
         int xs = LANE_X + (int)((long)ls * LANE_W / tl), xe = LANE_X + (int)((long)le * LANE_W / tl);
         Uint32 wc = t->rec_state == ST_REC ? C_REC : t->overdub ? C_DUB : t->p[P_MUTE] > 0.5f ? C_DIM : t->playing ? C_WAVE : C_WAVE_OFF;
         for (int c = 0; c < LANE_W; c++) {
-            int x = LANE_X + c, h = (int)(sqrtf(G.peak[k][c]) * (LANE_H / 2 - 3));
+            int x = LANE_X + c, h = (int)(sqrtf(fminf(G.peak[k][c], 1.f)) * (LANE_H / 2 - 3));   /* (a take turned up by Input gain can go past full scale) */
             int inside = t->rec_state == ST_REC || (x >= xs && x < xe);
             col(inside ? wc : C_DIM, inside ? 255 : 70);
             SDL_RenderDrawLine(G.ren, x, mid - h, x, mid + h);
@@ -4229,14 +4230,142 @@ static int selftest(const char *shot_dir)
     return 0;
 }
 
+#ifndef CONDUIT_TRIMUI
+/* -------------------------------------------------------- the manual */
+
+/* What tools/manual.py needs of the app (make manual): its controls, with their ranges and choices, and the MIDI
+ * targets (controls.tsv, targets.txt), and a picture of each screen with music in the tracks (loop1.wav ... loop4.wav
+ * in dir, whole bars at 100 BPM). 0: done */
+static void man_value(int id, float v, char *o, size_t sz)
+{
+    float was = *pp(id), vt = G.eng.p[P_VERB_TYPE], ds = G.eng.p[P_DLY_SYNC];
+    if (id != P_VERB_TYPE) G.eng.p[P_VERB_TYPE] = 2;   /* (what is fixed or synced has no range to show) */
+    if (id != P_DLY_SYNC) G.eng.p[P_DLY_SYNC] = 0;
+    *pp(id) = v;
+    if (PD[id].kind == K_LOOPPOS) snprintf(o, sz, "%.0f%% of the take", v * 100);
+    else {
+        value_str(id, o, sz);
+        char *c = strstr(o, PD[id].kind == K_ENUM ? "\n" : "  "); if (c) *c = 0;
+        if (PD[id].kind != K_ENUM && o[0] != '(' && (c = strstr(o, " ("))) *c = 0;
+    }
+    *pp(id) = was; G.eng.p[P_VERB_TYPE] = vt; G.eng.p[P_DLY_SYNC] = ds;
+}
+
+static int man_lists(const char *dir)
+{
+    char p[700]; snprintf(p, sizeof p, "%s/controls.tsv", dir);
+    FILE *f = fopen(p, "w"); if (!f) return 1;
+    for (int pg = 0; pg < PG_N; pg++) {
+        if (!grid_page(pg)) continue;
+        G.page = pg;
+        const char *title = ""; int scr = 1;
+        for (const int *g = GRID[pg]; *g != ROW_END; g++) {
+            if (*g == GPAIR) continue;
+            if (*g == GBREAK) { scr = 2; continue; }
+            if (*g <= GCOL(0)) { title = GRID_TITLE[GCOL(0) - *g]; continue; }
+            char cell[48] = "", range[600] = "", def[200] = "", lo[200], hi[200];
+            if (*g >= 0) {
+                const ParamDesc *d = &PD[*g];
+                grid_name(*g, cell, sizeof cell);
+                man_value(*g, *pp(*g), def, sizeof def);
+                if (d->kind == K_ENUM) for (int i = (int)d->min; i <= (int)d->max; i++) {
+                    size_t l = strlen(range); snprintf(range + l, sizeof range - l, "%s%s", i ? " | " : "", d->labels[i]);
+                } else if (*g == P_SC_HITS || *g == P_MSC_HITS) {   /* (shown as "5 of 16": no more than there are steps) */
+                    snprintf(range, sizeof range, "%.0f to %.0f", d->min, d->max);
+                } else {
+                    man_value(*g, d->min, lo, sizeof lo); man_value(*g, d->max, hi, sizeof hi);
+                    snprintf(range, sizeof range, "%s to %s", lo, hi);
+                }
+            }
+            fprintf(f, "%s\t%d\t%s\t%s\t%s\t%s\t%s\n", PAGE_NAME[pg], scr, title, cell, row_label(*g), range, def);
+        }
+    }
+    int bad = fclose(f);
+    snprintf(p, sizeof p, "%s/targets.txt", dir);
+    if (!(f = fopen(p, "w"))) return 1;
+    for (int i = 0; i < G.ntg; i++) fprintf(f, "%s\t%s\n", G.tg[i].kind == MT_PARAM ? "setting" : G.tg[i].kind == MT_LIVE ? "live" : "action", G.tg[i].name);
+    return fclose(f) || bad;
+}
+
+static int manual_shots(const char *dir)
+{
+    char p[700]; Engine *e = &G.eng;
+    if (man_lists(dir)) { fprintf(stderr, "manual: can't write to %s\n", dir); return 1; }
+#define MSHOT(name) do { G.toast_until = 0; WAITMS(120); G.toast_until = 0; draw(); snprintf(p, sizeof p, "%s/%s.ppm", dir, name); screenshot(p); } while (0)
+#define HIT(b) do { set_held(b, 1); set_held(b, 0); } while (0)
+    WAITMS(400);
+    /* four loops at 100 BPM, whole bars, playing */
+    e->p[P_TEMPO] = 100; e->p[P_BEATS] = 4; e->p[P_TEMPO_ON] = 1; e->p[P_AUTOSAVE] = 0;
+    aud_lock(); eng_set_bar(e, eng_tempo_bar(e->p)); aud_unlock();
+    static const float vol[] = { 0.9f, 1.f, 0.7f, 0.8f }, pan[] = { 0, 0, -0.35f, 0.4f };
+    for (int k = 0; k < CD_TRACKS; k++) {
+        snprintf(p, sizeof p, "%s/loop%d.wav", dir, k + 1);
+        int n; float *b = wav_read(p, CD_SR, trk(k)->cap, &n);
+        if (!b) { fprintf(stderr, "manual: no %s\n", p); return 1; }
+        aud_lock(); eng_set_buffer(e, k, b, n); aud_unlock(); free(b);
+        trk(k)->p[P_VOLUME] = vol[k]; trk(k)->p[P_PAN] = pan[k];
+        if (!eng_track_synced(e, k)) { fprintf(stderr, "manual: loop%d.wav isn't whole bars\n", k + 1); return 1; }
+    }
+    play_all(); WAITMS(1700);
+    if (e->out_peak < 0.01f) { fprintf(stderr, "manual: the loops don't sound\n"); return 1; }
+    G.sel = 1; MSHOT("main");
+    /* recording into track 4, the others playing */
+    aud_lock(); eng_clear(e, 3); aud_unlock();
+    G.sel = 3; do_action(ACT_REC, 3);
+    { Uint32 t0 = SDL_GetTicks(); while (trk(3)->rec_state != ST_REC && SDL_GetTicks() - t0 < 6000) WAITMS(10); }
+    WAITMS(1500); if (trk(3)->rec_state != ST_REC) { fprintf(stderr, "manual: not recording\n"); return 1; }
+    MSHOT("rec");
+    do_action(ACT_REC, 3);
+    { Uint32 t0 = SDL_GetTicks(); while (trk(3)->rec_state == ST_REC && SDL_GetTicks() - t0 < 6000) WAITMS(10); }
+    /* a mix worth a picture */
+    trk(2)->p[P_VERB_SEND] = 0.4f; trk(1)->p[P_EQ_LOW] = 3; trk(1)->p[P_TFILT] = -0.35f; trk(1)->p[P_VERB_SEND] = 0.15f;
+    e->p[P_DRIVE] = 0.25f; e->p[P_DLY_SYNC] = 3; e->p[P_DLY_MIX] = 0.3f; e->p[P_DLY_FB] = 0.4f; e->p[P_PINGPONG] = 1;
+    e->p[P_FILT_MODE] = 1; e->p[P_CUTOFF] = 0.8f; e->p[P_VERB_TYPE] = 2; e->p[P_GLUE] = 0.4f; e->p[P_CLICK] = CLICK_REC;
+    e->p[P_COUNT_IN] = 1; e->p[P_AUTOSAVE] = 1; e->p[P_IN_VERB_SEND] = 0.3f;
+    trk(0)->p[P_SC_MODE] = SC_SCATTER; trk(0)->p[P_SC_VAR] = 3; e->p[P_MSC_MODE] = SC_STUTTER; e->p[P_MSC_HITS] = 3;
+    aud_lock(); eng_scene_store(e, 0); eng_scene_store(e, 1); aud_unlock();
+    G.sel = 0; G.screen = 1; WAITMS(900); MSHOT("seq_screen"); G.screen = 0;
+    for (int pg = 0; pg < PG_N; pg++) {
+        if (!grid_page(pg)) continue;
+        G.pop = 1; G.page = pg; G.sel = pg == PG_SEQ ? 0 : 1; char nm[32];
+        G.sel_row[pg] = 0; snprintf(nm, sizeof nm, "page_%s_1", PAGE_NAME[pg]); MSHOT(nm);
+        for (const int *g = GRID[pg]; *g != ROW_END; g++) if (*g == GBREAK) {
+            int row = 0; while (PAGE_ROWS[pg][row] != (g[2] == GPAIR ? g[3] : g[2])) row++;   /* its first control */
+            G.sel_row[pg] = row; snprintf(nm, sizeof nm, "page_%s_2", PAGE_NAME[pg]); MSHOT(nm);
+        }
+    }
+    e->p[P_MSC_MODE] = SC_OFF; trk(0)->p[P_SC_MODE] = SC_OFF;
+    /* MIDI, with a few things mapped */
+    static const struct { const char *key; Bind b; } map[] = { { "rec", { MM_NOTE, 9, 36, 0 } }, { "play", { MM_NOTE, 9, 37, 0 } },
+        { "overdub", { MM_NOTE, 9, 38, 0 } }, { "undo", { MM_NOTE, 9, 39, 0 } }, { "scene_1", { MM_NOTE, 9, 40, 0 } }, { "scene_2", { MM_NOTE, 9, 41, 0 } } };
+    for (int i = 0; i < G.ntg; i++) for (size_t j = 0; j < sizeof map / sizeof map[0]; j++) if (!strcmp(G.tg[i].key, map[j].key)) G.bind[i] = map[j].b;
+    G.page = PG_MIDI; G.sel_row[PG_MIDI] = 2; G.scroll[PG_MIDI] = 0; MSHOT("page_MIDI_1");
+    /* FILES, with a session and what a save makes */
+    static SessSnap ss; mkdirs(sess_root()); sess_dir(p, sizeof p, "SUNDAY-SET");
+    char sd[700]; snprintf(sd, sizeof sd, "%s", p);
+    aud_lock(); sess_snap(e, &ss); aud_unlock(); if (sess_write(e, &ss, sd, NULL)) fprintf(stderr, "manual: no session\n");
+    save_all(); scan_files(); G.page = PG_FILES; G.sel_row[PG_FILES] = 2; G.scroll[PG_FILES] = 0; MSHOT("page_FILES_1");
+    G.pop = 0; G.sel = 0;
+    set_held(A_SEL, 1); HIT(A_A); set_held(A_SEL, 0); MSHOT("name"); HIT(A_A); MSHOT("keyboard"); HIT(A_START); HIT(A_B);
+    set_held(A_SEL, 1); HIT(A_RIGHT); set_held(A_SEL, 0); G.xy_x = -0.5f; G.xy_y = -0.4f; WAITMS(200); MSHOT("xy");
+    set_held(A_SEL, 1); HIT(A_LEFT); HIT(A_RIGHT); set_held(A_SEL, 0);
+    if (G.bio) {
+        uap_open(1); MSHOT("audio"); POP_ROWS[0].press(POP_ROWS[0].ud); MSHOT("routing"); HIT(A_B);
+    }
+    fprintf(stderr, "manual: pictures and lists in %s\n", dir);
+    return 0;
+}
+#endif
+
 /* -------------------------------------------------------------- main */
 
 int main(int argc, char **argv)
 {
-    int test = 0, crash_test = 0; const char *shots = NULL;
+    int test = 0, crash_test = 0; const char *shots = NULL, *man = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--selftest")) test = 1;
         else if (!strcmp(argv[i], "--shots") && i + 1 < argc) shots = argv[++i];
+        else if (!strcmp(argv[i], "--manual") && i + 1 < argc) man = argv[++i];
         else if (!strcmp(argv[i], "--version")) { puts("Conduit " CONDUIT_VERSION); return 0; }
         else if (!strcmp(argv[i], "--crash-test")) crash_test = 1;
     }
@@ -4357,6 +4486,11 @@ int main(int argc, char **argv)
     G.upd_next = SDL_GetTicks() + 5000;
     int rc = 0;
     if (test) rc = selftest(shots);
+#ifndef CONDUIT_TRIMUI
+    else if (man) rc = manual_shots(man);
+#else
+    else if (man) rc = 1;
+#endif
     else
         while (G.running) {
             perf_where("handling the buttons and MIDI");

@@ -85,7 +85,14 @@ passing; CI runs them and checks the packages in `.github/workflows/build.yml`.
 Releases take their version from the tag (CI builds with `make VERSION=<tag without v>`, compiled in
 as `CONDUIT_VERSION`); `CONDUIT_VERSION` in `src/main.c` is the default for plain builds, and the
 README's **Latest release** line must show it (CI checks). When you change a control, update the
-README's Controls section.
+README's Controls section, and the manual.
+
+The PDF manual (`make manual`: `build/Conduit-manual.pdf`, never committed; CI builds it on every run and releases carry it)
+is `docs/manual/manual.html` for the words, `docs/manual/controls.txt` for what each setting does, and the app itself for the
+rest: `--manual` (`manual_shots` in `src/main.c`, desktop builds only) takes the pictures and lists the settings, their choices
+and starting values. `tools/manual.py` stops the build when a setting has no words, words have no setting, a picture isn't used, or the
+button chart and the README's Controls list different buttons. It can't tell when a how-to or the troubleshooting has gone
+out of date: change those with the feature. Its reader has never seen the code: keep it plain, and about 20 pages.
 
 ## License
 

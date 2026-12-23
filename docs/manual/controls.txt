@@ -1,0 +1,133 @@
+# What each setting does, for the manual's tables: "Name: text", under its page ("## PAGE").
+# The names are the app's own (the footer's). Its short name, range and starting value come from the app itself.
+# "= Name" is for a setting that works as that one does: they share one line in their table.
+# make manual fails when the app has a setting that isn't here, or this has one the app hasn't.
+
+## TRACK
+Window start: Where in the take the loop starts. The left stick scrubs it along.
+Window end: Where the loop ends.
+Length: Synced takes are whole bars and stay in time together. Free takes are any length and run on their own.
+Reverse: Plays the loop backwards. Y on the main screen does the same.
+Pitch: Up or down, in semitones.
+Fine tune: Small pitch changes, in hundredths of a semitone.
+Loop decay: How much quieter the loop gets on each pass, so old layers fade as you add new ones.
+Decay: When Loop decay works: only while you overdub, or all the time.
+Pitch by: Tape changes pitch and speed together. Time-stretch changes the pitch and keeps the loop on the bar; it suits chords, bass and voices better than drums.
+Volume: The track's level. Above 100% it is rounded off warmly where it would distort.
+Pan: Left to right.
+Mute: Silences the track. It keeps its place in the bar.
+EQ low: Bass, around 150 Hz.
+EQ mid: Middle, around 1 kHz.
+EQ high: Treble, around 5 kHz.
+Track filter: Turn left to take away treble (low-pass), right to take away bass (high-pass). The middle is off.
+Filter resonance: Emphasis at the filter's edge. Greyed out while the filter is off.
+FX send: How much of the track goes through the effects (drive, crush, filter, delay). The rest stays dry.
+Reverb send: How much of the track goes to the reverb.
+
+## SEQ
+Scatter: What happens to the picked steps. Shuffle: another slice of the loop. Stutter: repeats. Reverse: backwards. Chop: only the picked steps sound. Scatter: any of these, or silence. Grain: pieces from anywhere in the loop.
+Slice size: How long each step is, as a note value.
+Steps picked: Euclidean spreads Hits evenly over Steps. Random picks each step by chance, set by Amount.
+Rotate: Turns the Euclidean pattern round, so it starts on another step.
+Hits: How many steps are picked. 4 of 16 is four on the floor; 3 of 8 is a tresillo.
+Steps: How many steps the pattern has. Other than a bar's worth, it runs across the bar lines.
+Amount: The chance of each step being picked. Used by Random only.
+Gate: How much of each slice sounds. Lower is choppier.
+Slice attack: How softly each new slice comes in. The shortest settings only take the click off; long ones make each cut swell.
+Pattern length: How many bars go by before the pattern repeats.
+Evolve: How much of the pattern changes each time it comes round.
+Variation: Another pattern with the same settings. SELECT + R1 steps to the next.
+Master scatter: The same choices, for the whole mix. It needs a bar to follow.
+Master slice size: = Slice size
+Master steps picked: = Steps picked
+Master rotate: = Rotate
+Master hits: = Hits
+Master steps: = Steps
+Master amount: = Amount
+Master gate: = Gate
+Master slice attack: = Slice attack
+Master pattern len: = Pattern length
+Master evolve: = Evolve
+Master variation: = Variation
+Master feedback: Cuts up its own output as well as the mix, so patterns build up on each other.
+Master freeze: Takes in no more of the mix and keeps working on what it has.
+
+## EFFECTS
+Drive: Warm distortion.
+Filter: Which filter the FX chain has. Off, low-pass, high-pass or band-pass.
+Bit depth: Fewer bits is rougher. 16 is off.
+Downsample: Lowers the sample rate for a crunchy, aliased sound. 1 is off.
+Cutoff: Where the filter works. Greyed out while Filter is off.
+Resonance: Emphasis at the cutoff.
+Delay mix: How loud the echoes are. 0% is off.
+Delay feedback: How many times the echoes repeat.
+Delay sync: Echoes in time with the bar, or Free to set them in milliseconds.
+Delay time: The gap between echoes. Used when Delay sync is Free.
+Ping-pong: Echoes jump from side to side.
+Delay tone: From dark to bright echoes.
+Delay low-cut: Takes bass out of the echoes.
+Delay wow: Tape-like wobble on the echoes.
+Wow rate: How fast the wobble is.
+Delay saturation: Echoes get grittier as they repeat.
+Reverb: Bloom 1 or Bloom 2 (which starts 85 ms later), either exactly as in the MidiVerb II or adjustable. Size, damping, diffusion and time only work on the adjustable ones.
+Reverb level: How loud the reverb is in the mix.
+Reverb time: How long it rings.
+Pre-delay: The gap before the reverb starts.
+Size: The size of the room. Bigger swells more slowly.
+Damping: How quickly the tail gets darker.
+Diffusion: Lower is grainy and echoey, higher is smooth.
+Width: 0% is mono, 100% as the original, more is wider.
+Reverb low-cut: Takes bass out of what goes into the reverb.
+Reverb high-cut: Takes treble out of what goes into the reverb.
+
+## MIX
+Scene 1: A kept mix: volumes, mutes, tone, sends, scatter and effects. A brings it in, X keeps the mix there, Y empties it.
+Scene 2: = Scene 1
+Scene 3: = Scene 1
+Scene 4: = Scene 1
+Glue: Compresses all the loops together so they sit as one. More is stronger. The live input isn't squeezed.
+Glue attack: How quickly it grabs a loud sound.
+Glue release: How quickly it lets go.
+Scenes change: Whether a scene comes in on the next bar or at once.
+Capture takes: How many bars START + A keeps.
+Autosave: Keeps what you're playing as you go. Reopened opens it again by itself when Conduit starts.
+
+## SYNC
+Beats per bar: How many beats a bar has.
+Rec waits for bar: On: a synced take starts on the next bar line. Off: at once.
+Clock offset: Moves the loops earlier or later against your other gear.
+Tempo: Shows the bar and tempo now, and where they come from. Only a display.
+Bar from: Whether your first loop sets the bar, or the tempo you set.
+Set tempo: The tempo, when Bar from is Set tempo. START + L2 taps it in.
+Metronome: Off, only around a take, or always. It is never recorded or saved.
+Click level: How loud the metronome is.
+Count-in: Bars counted before a synced take starts.
+Sync to: What sets the time: Conduit itself, a MIDI clock, or Auto, which follows a clock when one comes.
+MIDI Start/Stop: Whether the clock's Start and Stop move the loops too, or only its tempo is used.
+Clock in ratio: Runs the loops at a fraction or multiple of the clock coming in.
+MIDI in: Shows the MIDI devices plugged in. Only a display.
+Send MIDI clock: Sends clock to your MIDI gear while Conduit sets the time.
+Send Start/Stop: Also starts and stops that gear.
+Clock out ratio: Sends the clock at a fraction or multiple of the loops' tempo.
+
+## IO
+Input gain: Turns the input up or down before recording.
+Input monitor: How loud you hear the input through Conduit. Leave it at 0% when your interface has its own monitoring.
+Rec trigger: Instant records when you press A. Threshold waits until you play.
+Threshold: How loud the input must be to start a Threshold take.
+Input channels: Stereo, both sides summed to the middle, or one side only. Use Left for a guitar in input 1.
+Live FX send: How much of what you play goes through the effects.
+Live reverb send: How much of what you play goes to the reverb.
+Record live input: Whether takes record you dry, or with the live effects in them.
+Loop after rec: A take starts looping when you stop recording.
+Dub align: Moves overdubs earlier (+) or later (-) if they land a little out of time.
+Master volume: The level of everything.
+Output channels: Stereo, or mono for one speaker.
+Save format: The kind of WAV that is saved.
+Input device: Where the sound comes from. Auto picks a USB interface first.
+Output device: Where the sound goes. Auto picks a USB interface first.
+Buffer: Smaller is quicker to respond, bigger is safer from dropouts. Auto grows it when needed.
+Latency test: Measures the delay through your interface. Join its output to its input with a cable, then press left or right.
+Routing: Where the tracks come from and go to on an interface with more than two channels.
+Save folder: Where the recordings go. Only a display.
+Diagnostics: The audio system, the input's rate, dropouts (xrun), the last button and the last MIDI message.

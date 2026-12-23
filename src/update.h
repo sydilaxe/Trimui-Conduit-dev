@@ -10,7 +10,7 @@
 #include <stddef.h>
 
 #ifndef CONDUIT_VERSION
-#define CONDUIT_VERSION "1.0"
+#define CONDUIT_VERSION "1.5.1"
 #endif
 #define UPD_REPO "sydilaxe/Trimui-Conduit-dev"
 /* the release file, and the folder its zip holds the app in */

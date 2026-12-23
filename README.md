@@ -8,10 +8,10 @@ crush and delay, overdub layers, map every control to MIDI, and save the mix
 and each track as WAVs on the MicroSD card. Written in C on SDL2 only, and
 built for **MustardOS (muOS)**, without Python or extra libraries.
 
-**Latest release:** [v1.0](../../releases/tag/v1.0) · [all releases](../../releases)
+**Latest release:** [v1.5.1](../../releases/tag/v1.5.1) · [all releases](../../releases)
 
-> Status: 0.1.0 dev. Engine, UI, MIDI, WAV I/O and the record → loop → sync →
-> save path are tested headless in CI. Not yet tested on Brick hardware.
+**Manual:** [Conduit-manual.pdf](../../releases/latest/download/Conduit-manual.pdf), with every release: a quick
+start, a one-page button chart, each screen and setting, how-tos and what to try when something is wrong.
 
 ## Features
 
@@ -830,6 +830,7 @@ make desktop      # a build for this computer -> build/desktop/conduit
 make test         # engine + WAV unit tests (ASan/UBSan)
 make test-e2e     # the desktop build, run headless on SDL's disk audio driver,
                   #   with a FIFO standing in for a USB MIDI device
+make manual       # build/Conduit-manual.pdf (needs Chrome or Chromium, pdftotext, numpy and Pillow)
 make package      # build/Conduit-mustardos.muxapp
 make update-test  # the self-update end to end, against tools/fake_github.py (a local GitHub)
 make version      # the version built (CONDUIT_VERSION in src/main.c, or VERSION=x.y.z)
@@ -841,10 +842,13 @@ time, like the other TrimUI apps. Without zig on the path, run
 `pip install ziglang==0.14.1`. The desktop build needs the SDL2 dev files
 (`libsdl2-dev`).
 
-On every push, CI (`.github/workflows/build.yml`) builds the three packages, checks them,
+The manual's words are in `docs/manual/`. Its pictures, and the settings with their choices and starting values, come
+from the app as it is built, and `make manual` stops when a setting or a button isn't explained.
+
+On every push, CI (`.github/workflows/build.yml`) builds the packages and the manual, checks them,
 and runs the unit and end-to-end tests. To release, push a `v*` tag (or create a release
-on the website, or run the workflow by hand with a tag): the packages are built as the
-tag's version and published with `.github/release-notes.md`. Keep the README's
+on the website, or run the workflow by hand with a tag): the package and the
+manual are built as the tag's version and published with `.github/release-notes.md`. Keep the README's
 **Latest release** line at the version in `src/main.c`; CI checks it.
 
 The updater (`src/update.c`, `src/net.c`, the same as Columbia Street's and Jaffedrone's)
@@ -883,7 +887,8 @@ lib/brickio/        the TrimUI apps' shared USB audio, from sydilaxe/Brickio-dev
 Apps/Conduit/       the app folder: launch.sh, conduit_diag.sh, sysinfo.sh
 mustardos/          MustardOS: mux_launch.sh, wake_screen.sh, the list glyph
 third_party/        SDL2 headers for the cross build
-tools/              mksdlstub.py (link stub), genfont.py
+docs/manual/        the PDF manual's words and style
+tools/              mksdlstub.py (link stub), genfont.py, manual.py and manual_loops.py (the PDF manual)
 tests/              unit tests and the end-to-end script
 ```
 

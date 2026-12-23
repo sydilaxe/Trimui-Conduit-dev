@@ -1,0 +1,265 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The manual's words. tools/manual.py fills in what is in double braces: the version, pictures and settings of the app being built.
+     Each chapter is a section with an id and an h1 (they make the contents). -->
+<html lang="en"><head><meta charset="utf-8"><title>Conduit manual, version {{version}}</title><link rel="stylesheet" href="manual.css"></head><body>
+
+<div class="cover"><b>CONDUIT</b><em>Four-track USB looper: the manual</em>
+{{shot main The four tracks, playing}}
+<p>Version {{version}}<br>For the TrimUI Brick, Brick Hammer and Brick Pro with MustardOS</p></div>
+
+<h1>Contents</h1><ul class="contents"><!--contents--></ul>
+<p style="margin-top:8mm">In this manual, <kbd>SELECT + A</kbd> means: hold SELECT, press A, let go of both. Words in <i>italics</i> are names you see on the screen.</p>
+
+<section id="start"><h1>Quick start</h1>
+<h2>Install</h2>
+<ol><li>Copy <i>Conduit-mustardos.muxapp</i> into the <i>ARCHIVE</i> folder on the first SD card.</li>
+<li>On the Brick, open <i>Applications</i>, then <i>Archive Manager</i>, and install it.</li>
+<li>Open <i>Applications</i>, then <i>Conduit</i>.</li></ol>
+<h2>Plug in</h2>
+<p>Plug a USB audio interface into the Brick. Conduit finds it and uses it for sound in and out. Without one it uses the built-in microphone and speakers; headphones stop the microphone hearing the loops.</p>
+<h2>Record your first loop</h2>
+<ol><li>Press <kbd>A</kbd> and play. Track 1's lamp turns red.</li>
+<li>Press <kbd>A</kbd> again where the loop should come round. It plays straight away. This first loop sets the length of a bar for the others.</li></ol>
+<figure>{{shot rec Recording}}<figcaption>Recording into track 4 while the others play.</figcaption></figure>
+<h2>Add a second</h2>
+<ol><li>Press <kbd>↓</kbd> to go to track 2.</li>
+<li>Press <kbd>A</kbd> and play. It waits for the next bar, then records.</li>
+<li>Press <kbd>A</kbd> to stop. It finishes the bar it is in, so the two loops stay together.</li></ol>
+<h2>Layer, undo, save</h2>
+<ul><li><kbd>X</kbd> starts overdubbing: what you play is added to the loop. <kbd>X</kbd> again stops.</li>
+<li><kbd>SELECT + B</kbd> takes the last layer off. <kbd>START + B</kbd> puts it back.</li>
+<li><kbd>START</kbd> stops and starts all the tracks.</li>
+<li><kbd>SELECT + START</kbd> saves the mix and every track as WAV files on the SD card.</li>
+<li>Hold <kbd>B</kbd> for a second to erase a track. <kbd>SELECT + B</kbd> brings it back.</li></ul>
+<div class="note"><p>Conduit is always listening. If you played something good and weren't recording, press <kbd>START + A</kbd> and it becomes a loop.</p></div>
+</section>
+
+<section id="screen"><h1>The main screen</h1>
+<figure class="parts" style="width:122mm;margin:9mm auto 8mm">{{shot xy The main screen}}
+<i style="left:21%;top:-2.6%">1</i><i style="left:33.4%;top:-2.6%">2</i><i style="left:45%;top:-2.6%">3</i><i style="left:78%;top:-2.6%">4</i><i style="left:5%;top:20%">5</i><i style="left:50%;top:41%">6</i><i style="left:72%;top:9%">7</i><i style="left:50%;top:102.6%">8</i></figure>
+<ol><li>The selected track and what it is doing.</li>
+<li>The beats of the bar.</li>
+<li>The tempo or the bar's length, and the scene in use.</li>
+<li>How loud the sound is, in and out. If it often reaches red, turn something down.</li>
+<li>A track. Its lamp is green while playing, red while recording, yellow while overdubbing. The ring goes round with the loop. The selected track has an orange frame.</li>
+<li>The loop itself. The upright line is where it is playing.</li>
+<li>The track's length, volume and pan, and anything else that is on.</li>
+<li>What the main buttons do here.</li></ol>
+<h2>Two screens</h2>
+<p><kbd>L1</kbd> and <kbd>R1</kbd> switch between the loop screen above and the SEQ screen, which shows each track's scatter steps (see <a href="#scatter">Scatter</a>).</p>
+<h2>The settings</h2>
+<p>Tap <kbd>SELECT</kbd> to open the settings over the tracks. The music carries on.</p>
+<ul><li><kbd>L1</kbd> and <kbd>R1</kbd> go through the pages: TRACK, SEQ, EFFECTS, MIX, SYNC, IO, MIDI and FILES.</li>
+<li><kbd>↑</kbd> and <kbd>↓</kbd> choose a setting. Some pages have a second screen: keep pressing <kbd>↓</kbd>.</li>
+<li><kbd>←</kbd> and <kbd>→</kbd> change it. Hold <kbd>L2</kbd> for small steps or <kbd>R2</kbd> for big ones.</li>
+<li>Hold <kbd>START</kbd> and press <kbd>↑</kbd> or <kbd>↓</kbd> to change track without leaving the page.</li>
+<li><kbd>B</kbd> or <kbd>SELECT</kbd> closes it.</li></ul>
+<p>The line at the bottom shows the setting's full name and value. A greyed-out setting does nothing until another one is changed, such as the delay's time while the delay follows the bar.</p>
+</section>
+
+<section id="buttons"><h1>Every button</h1>
+<p>Everything works on the selected track unless it says otherwise.</p>
+<h2>On their own</h2><table>
+<tr><td>A</td><td>Record, and stop. In FILES: save, open or load. In MIDI: learn</td></tr>
+<tr><td>B</td><td>Play, and stop. Hold for a second: erase. In the settings: close</td></tr>
+<tr><td>X</td><td>Overdub on and off</td></tr>
+<tr><td>Y</td><td>Reverse. In FILES: delete (press twice). In MIDI: unmap</td></tr>
+<tr><td>D-pad ↑↓</td><td>Change track. In the settings: choose a setting</td></tr>
+<tr><td>D-pad ←→</td><td>In the settings: change the value</td></tr>
+<tr><td>L1 / R1</td><td>Loop screen or SEQ screen. In the settings: previous or next page</td></tr>
+<tr><td>L2 / R2</td><td>Held while changing a value: small or big steps</td></tr>
+<tr><td>START (tap)</td><td>Play or stop all tracks</td></tr>
+<tr><td>SELECT (tap)</td><td>Open or close the settings</td></tr>
+<tr><td>MENU</td><td>Quit</td></tr>
+<tr><td>Hold MENU</td><td>The audio pop-up: devices, buffer, routing</td></tr></table>
+<h2>Hold START</h2><table>
+<tr><td>START + A</td><td>Capture: what you just played becomes a loop</td></tr>
+<tr><td>START + B</td><td>Redo</td></tr>
+<tr><td>START + X</td><td>Make the loop twice as long</td></tr>
+<tr><td>START + Y</td><td>Copy: once picks the track up, again on another track puts it there</td></tr>
+<tr><td>START + ↑ / ↓</td><td>Change track, in the settings too</td></tr>
+<tr><td>START + ← / →</td><td>Swap the track with the one above or below</td></tr>
+<tr><td>START + L1 / R1</td><td>Previous or next scene</td></tr>
+<tr><td>START + L2</td><td>Tap the tempo, four times or more</td></tr>
+<tr><td>START + R2</td><td>Keep the mix as the next empty scene</td></tr></table>
+<h2>Hold SELECT</h2><table>
+<tr><td>SELECT + A</td><td>Save the selected track</td></tr>
+<tr><td>SELECT + B</td><td>Undo, up to 16 steps</td></tr>
+<tr><td>SELECT + X</td><td>Erase the track (press twice)</td></tr>
+<tr><td>SELECT + Y</td><td>Resample: print the mix, with its effects, into this track</td></tr>
+<tr><td>SELECT + START</td><td>Save the mix and every track</td></tr>
+<tr><td>SELECT + ↑</td><td>Send to the effects on and off</td></tr>
+<tr><td>SELECT + ↓</td><td>Send to the reverb on and off</td></tr>
+<tr><td>SELECT + →</td><td>X/Y mix on and off</td></tr>
+<tr><td>SELECT + ←</td><td>Centre the X/Y mix</td></tr>
+<tr><td>SELECT + L1</td><td>Scatter on and off</td></tr>
+<tr><td>SELECT + R1</td><td>Scatter: the next variation</td></tr>
+<tr><td>SELECT + L2</td><td>Mute and unmute</td></tr>
+<tr><td>SELECT + R2</td><td>Play or stop all tracks</td></tr></table>
+<h2>Sticks, on a Brick Pro or a USB gamepad</h2><table>
+<tr><td>Left ←→</td><td>Slide the loop's window along the track</td></tr>
+<tr><td>Left ↑ / ↓ (flick)</td><td>Double or halve the window</td></tr>
+<tr><td>Right ↑↓</td><td>Bend the pitch, up to 12 semitones</td></tr>
+<tr><td>Right ← / → (flick)</td><td>Reverse or forward</td></tr>
+<tr><td>Left</td><td>With the X/Y mix on: move the mix point</td></tr>
+<tr><td>Right</td><td>With the X/Y mix on: throw the mix and spring back</td></tr></table>
+</section>
+
+<section id="track"><h1>TRACK: one loop</h1>
+<p>These settings belong to the selected track. Its number is on the tab.</p>
+<figure>{{shot page_TRACK_1 The TRACK page}}</figure>
+{{controls TRACK 1}}
+<h2>Second screen: tone and sends</h2>
+<figure>{{shot page_TRACK_2 The TRACK page, second screen}}</figure>
+{{controls TRACK 2}}
+<h2>Good to know</h2>
+<ul><li>A synced track that is pitched with <i>Tape</i> runs faster or slower than the others. Set the pitch back to 0, or use <i>Time-stretch</i>, and it is in time again.</li>
+<li>Overdubs can be stacked without end. <i>Loop decay</i> stops them building up; turn it off to keep every layer at full level.</li></ul>
+</section>
+
+<section id="scatter"><h1>SEQ: scatter</h1>
+<p>Scatter cuts a loop into steps and changes some of them: other slices, repeats, backwards, silence. It follows the bar, so it always stays in time, and the loop itself isn't changed.</p>
+<figure>{{shot seq_screen The SEQ screen}}<figcaption>The SEQ screen. Lit steps are the ones the pattern picked.</figcaption></figure>
+<p>A lit step's tag says what it does: a number is the slice it plays, <b>x4</b> repeats four times, <b>&lt;</b> plays backwards and <b>~</b> is a grain. The strip at the bottom is the scatter on the whole mix.</p>
+<ol><li>On the main screen press <kbd>SELECT + L1</kbd>. Scatter comes on.</li>
+<li>Press <kbd>SELECT + R1</kbd> until you like the pattern.</li>
+<li>Press <kbd>R1</kbd> for the SEQ screen, then tap <kbd>SELECT</kbd> to change how it works.</li></ol>
+<figure>{{shot page_SEQ_1 The SEQ page}}</figure>
+{{controls SEQ 1}}
+<h2>Second screen: scatter on the whole mix</h2>
+<p>This works on all four tracks together with their effects, but not on what you play live. It needs a bar to follow, so it waits until a synced loop or a clock is running.</p>
+<figure>{{shot page_SEQ_2 The SEQ page, second screen}}</figure>
+{{controls SEQ 2}}
+</section>
+
+<section id="effects"><h1>EFFECTS: drive, delay, reverb</h1>
+<p>There is one set of effects, shared by all the tracks. Each track's <i>FX send</i> and <i>Reverb send</i> (TRACK, second screen) decide how much of it goes in. The FX send starts at 100% and the reverb send at 0%, so to hear the reverb, press <kbd>SELECT + ↓</kbd> first.</p>
+<figure>{{shot page_EFFECTS_1 The EFFECTS page}}</figure>
+{{controls EFFECTS 1}}
+<h2>Second screen: the Bloom reverb</h2>
+<p>Bloom is a reverb that swells up instead of starting at once. It comes from the Alesis MidiVerb II of the 1980s.</p>
+<figure>{{shot page_EFFECTS_2 The EFFECTS page, second screen}}</figure>
+{{controls EFFECTS 2}}
+</section>
+
+<section id="mix"><h1>MIX: scenes, glue, capture</h1>
+<figure>{{shot page_MIX_1 The MIX page}}</figure>
+{{controls MIX 1}}
+</section>
+
+<section id="sync"><h1>SYNC: time and MIDI clock</h1>
+<figure>{{shot page_SYNC_1 The SYNC page}}</figure>
+{{controls SYNC 1}}
+<h2 class="newpage">Second screen: MIDI clock</h2>
+<figure>{{shot page_SYNC_2 The SYNC page, second screen}}</figure>
+{{controls SYNC 2}}
+</section>
+
+<section id="io"><h1>IO: sound in and out</h1>
+<figure>{{shot page_IO_1 The IO page}}</figure>
+{{controls IO 1}}
+<h2>Second screen: devices and routing</h2>
+<figure>{{shot page_IO_2 The IO page, second screen}}</figure>
+{{controls IO 2}}
+<h2>The audio pop-up</h2>
+<p>Hold <kbd>MENU</kbd> on any screen for the full audio settings. <kbd>B</kbd> closes it. If it has an <i>IPAD USB</i> row, an iPad on the bottom port can record the Brick (RECORD) or be recorded by it (SAMPLE).</p>
+<figure class="half"><div>{{shot audio The audio pop-up}}<figcaption>OUTPUT, INPUT and BUFFER are the same as on the IO page. On BUFFER, <kbd>A</kbd> keeps the size in use now for this interface.</figcaption></div>
+<div>{{shot routing The routing page}}<figcaption>On ROUTING, <kbd>A</kbd> opens this page: each track's own input and output.</figcaption></div></figure>
+<h2>Routing, for interfaces with more than two channels</h2>
+<ul><li><b>MIX ONLY</b>: everything in the stereo mix. This is how it starts.</li>
+<li><b>MIX + TRACKS</b>: the mix on 1-2, and tracks 1 to 4 in mono on 3 to 6.</li>
+<li><b>STEREO TRACKS</b>: tracks 1 to 4 on 1-2, 3-4, 5-6 and 7-8, and no mix.</li></ul>
+<p>Or set each track's <i>IN</i> and <i>OUT</i> yourself. A track's own output has its volume, pan and mute, but not the effects, which are on the mix.</p>
+</section>
+
+<section id="files"><h1>FILES: save and open</h1>
+<figure>{{shot page_FILES_1 The FILES page}}</figure>
+<h2>Save sound</h2>
+<ul><li><i>Save the mix + every track</i>, or <kbd>SELECT + START</kbd>, makes a WAV of the mix and one of each track. They start together and are the same length, so they line up in any music program. The mix has the effects; the tracks are without them.</li>
+<li><i>Save track</i>, or <kbd>SELECT + A</kbd>, saves only the selected track, as recorded.</li></ul>
+<p>A pop-up then asks for a name and a folder. <kbd>A</kbd> on NAME opens the keyboard. <kbd>START</kbd> saves; <kbd>B</kbd> keeps the name it had.</p>
+<figure class="half"><div>{{shot name Naming a save}}</div><div>{{shot keyboard The keyboard}}</div></figure>
+<h2>Sessions</h2>
+<p><i>Save the session</i> keeps everything as it is: the loops, their settings, the effects and the scenes. To open one, choose it and press <kbd>A</kbd> (twice, if you have loops that would be replaced). It opens stopped; press <kbd>START</kbd> to play.</p>
+<p>With <i>Autosave</i> on (MIX), Conduit also keeps what you're playing, about every 20 seconds. Next time you start, it is in the list as <i>LAST</i>.</p>
+<h2>Load a sound</h2>
+<p>Choose any WAV in the list and press <kbd>A</kbd>: it goes into the selected track, fitted to the bar. To use your own sounds, copy WAV files into the <i>recordings</i> folder.</p>
+<p><kbd>Y</kbd> twice deletes a file or a session. This can't be undone.</p>
+<h2>Where the files are</h2>
+<p>On the SD card, in <i>MUOS/application/Conduit/recordings</i>.</p>
+</section>
+
+<section id="midi"><h1>MIDI: pads and knobs</h1>
+<p>Plug in a USB MIDI controller, through a hub if you also use an audio interface.</p>
+<figure>{{shot page_MIDI_1 The MIDI page}}</figure>
+<ol><li>On the MIDI page, choose what you want to control.</li>
+<li>Press <kbd>A</kbd>.</li><li>Move the knob, or hit the pad or key. It is now connected, and stays so.</li></ol>
+<p><kbd>Y</kbd> disconnects it. Pads and keys suit actions such as record; knobs suit settings. If nothing happens, look at <i>MIDI in</i> on the SYNC page: it shows whether Conduit sees the controller.</p>
+<h2>Actions</h2>
+<p>Those with a track number always work on that track. The others work on the selected one.</p>
+{{targets action}}
+<h2>Play with a knob or the pitch wheel</h2>
+{{targets live}}
+<p>Every setting in this manual can be connected too, except the ones that are only a display, the devices and the routing.</p>
+</section>
+
+<section id="howto"><h1>How to</h1>
+<h2>Change between parts of a song</h2>
+<ol><li>Set up the mix for the first part: volumes, mutes, effects.</li>
+<li>Press <kbd>START + R2</kbd>. It is kept as a scene.</li>
+<li>Set up the next part and press <kbd>START + R2</kbd> again. There is room for four.</li>
+<li>While playing, <kbd>START + L1</kbd> and <kbd>START + R1</kbd> move between them, on the bar.</li></ol>
+<h2>Keep something you didn't record</h2>
+<ol><li>Set <i>Capture bars</i> on the MIX page to the length you usually play.</li>
+<li>Play. When it was good, press <kbd>START + A</kbd> just after the last bar.</li></ol>
+<p>It goes into the selected track if that is empty, or the first empty one. If all four are full it replaces the selected track; <kbd>SELECT + B</kbd> undoes that.</p>
+<h2>Play to a click</h2>
+<ol><li>On the SYNC page, set <i>Bar</i> to <i>Set</i> and choose the <i>BPM</i>, or tap it with <kbd>START + L2</kbd>.</li>
+<li>Set <i>Click</i> to <i>Rec</i> or <i>On</i>, and <i>Count-in</i> to one or two bars.</li>
+<li>Record. The click isn't in your loop.</li></ol>
+<h2>Make room for more tracks</h2>
+<p>Choose the track to print into and press <kbd>SELECT + Y</kbd>. The whole mix goes into it, effects and all, and the others are muted. You can now record over those.</p>
+<h2>Build a longer part over a short loop</h2>
+<p><kbd>START + X</kbd> makes the loop twice as long by repeating it. Overdub over the longer loop with <kbd>X</kbd>.</p>
+<h2>Play through the reverb</h2>
+<p>On the IO page turn up <i>Reverb</i> under <i>LIVE FX</i>. You hear it at once. To have it in the recording too, set <i>Record</i> to <i>Wet</i>, and leave that track's own reverb send at 0%.</p>
+<h2>Mix with the sticks</h2>
+<p><kbd>SELECT + →</kbd> turns the X/Y mix on. The four tracks are the corners of a square: 1 top left, 2 top right, 3 bottom left, 4 bottom right. The left stick moves between them, and the right one jumps there and springs back. <kbd>SELECT + ←</kbd> goes back to the middle.</p>
+<h2>Follow a drum machine</h2>
+<ol><li>Connect it by USB, or through a USB MIDI interface.</li>
+<li>On the SYNC page, second screen, set <i>Sync to</i> to <i>Auto</i> or <i>MIDI</i>.</li>
+<li>Start the machine. The loops start with it and follow its tempo.</li></ol>
+<p>If they sound a little early or late, change <i>Offset</i> on the first screen. To lead the machine instead, set <i>Sync to</i> to <i>Internal</i> and <i>Clock out</i> to on.</p>
+<h2>Play several Bricks together</h2>
+<ol><li>Plug a powered USB hub into the <b>top</b> port of the Brick that leads.</li>
+<li>From each other Brick, run a USB data cable from its <b>bottom</b> port to the hub. It charges from there.</li>
+<li>On those Bricks, set <i>Sync to</i> to <i>Auto</i>.</li></ol>
+<p>They find each other within a second. <i>Tempo</i> on the SYNC page says who leads.</p>
+</section>
+
+<section id="trouble"><h1>When something is wrong</h1>
+<table><thead><tr><th>What happens</th><th>What to try</th></tr></thead><tbody>
+<tr><td>No sound from the interface</td><td>Unplug it and plug it in again; Conduit moves to it by itself. Look at <i>Output device</i> on IO, second screen: it should be on Auto or show your interface. A small interface may need more power than the Brick gives, so try a powered hub.</td></tr>
+<tr><td>It records silence</td><td>Play and watch the IN meter at the top right. If it doesn't move, check <i>Input device</i>, then turn up <i>Gain</i> on IO. If you use <i>Threshold</i>, it may be set too high.</td></tr>
+<tr><td>A guitar is only on one side</td><td>Set <i>Channels</i> on IO to <i>Left</i> or <i>Right</i>, whichever input it is in.</td></tr>
+<tr><td>You can't hear yourself</td><td>Turn on your interface's own monitoring, or turn up <i>Monitor</i> on IO. With both, you hear yourself twice.</td></tr>
+<tr><td>Clicks or gaps</td><td>Set <i>Buffer</i> on IO, second screen, to a bigger number, or to Auto and let it grow. When it runs well, hold <kbd>MENU</kbd>, choose BUFFER and press <kbd>A</kbd> to keep it.</td></tr>
+<tr><td>Overdubs land early or late</td><td>Change <i>Dub align</i> on IO: up moves them earlier, down later.</td></tr>
+<tr><td>A track drifts away from the others</td><td>Its <i>Length</i> is Free, or it is pitched with Tape. Set <i>Length</i> to Synced before recording, or <i>Pitch by</i> to Time-stretch.</td></tr>
+<tr><td>Recording doesn't start at once</td><td>A synced take waits for the bar. Turn off <i>Rec waits</i> on SYNC to start straight away.</td></tr>
+<tr><td>The first loop came out wrong and now everything follows it</td><td>Erase all the synced tracks. The next one you record sets a new bar.</td></tr>
+<tr><td>The reverb does nothing</td><td>Turn up the track's <i>Reverb</i> send: <kbd>SELECT + ↓</kbd>.</td></tr>
+<tr><td>Loops don't follow the MIDI clock</td><td>Check that <i>MIDI in</i> on SYNC shows the device and that <i>Sync to</i> isn't on Internal.</td></tr>
+<tr><td>A and B are the wrong way round</td><td>With Conduit closed, open <i>conduit.cfg</i> in its folder on the SD card and set <i>swap_ab=1</i>.</td></tr>
+<tr><td>A session won't open</td><td>Opening needs memory for your loops and the new ones together. Save what you have, close Conduit, start it again and open the session first.</td></tr>
+<tr><td>It was closed or lost power by accident</td><td>Open <i>LAST</i> in FILES. <i>Autosave</i> must have been on, as it is to begin with.</td></tr>
+</tbody></table>
+<h2>Update Conduit</h2>
+<p>With Wi-Fi on, Conduit looks for a new version when it starts. When there is one it asks: <kbd>A</kbd> installs it and restarts, <kbd>B</kbd> leaves it for next time. Your recordings and settings are kept.</p>
+<h2>Ask for help</h2>
+<p>Conduit writes down what happened each time it runs. The file is <i>log.txt</i> in <i>MUOS/application/Conduit</i> on the SD card, and <i>log.1.txt</i> and <i>log.2.txt</i> are the two runs before. Lines marked HINT say what to try. Send the file with a report at github.com/sydilaxe/Trimui-Conduit-dev/issues.</p>
+<h2>About</h2>
+<p>Conduit is free software under the GNU General Public License, version 3 or later. The Bloom reverb's programs come from thement's midiverb_emulator.</p>
+</section>
+</body></html>
