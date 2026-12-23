@@ -333,6 +333,13 @@ double eng_tempo_bar(const float *p)
 /* the bar jumped, started or changed length: what came in before isn't on it */
 static void bar_moved(Engine *e) { e->cap_run0 = e->out_total; e->cap_cyc = e->tr.cyc; }
 
+/* the bar is that many frames from now on, at bar 1 (0: none) */
+static void bar_start(Engine *e, double cyc)
+{
+    e->tr.cyc = cyc; e->tr.phase = 0; e->tr.rate = cyc > 0 ? 1.0 / cyc : 0; e->tr.running = cyc > 0;
+    bar_moved(e);
+}
+
 int eng_init(Engine *e, int max_seconds)
 {
     memset(e, 0, sizeof(*e));
@@ -463,6 +470,10 @@ static int follows_now(const Engine *e)
     return m == CLOCK_MIDI || (m == CLOCK_AUTO && e->tr.following);
 }
 
+/* something is on the bar, but for that track: a clock, a set tempo or a synced loop */
+static int bar_used(const Engine *e, const Track *but) { return follows_now(e) || eng_tempo_bar(e->p) > 0 || other_synced(e, but); }
+int eng_bar_used(const Engine *e) { return bar_used(e, NULL); }
+
 static void ev_push(Engine *e, uint8_t msg, double t, double pos, double bpm)
 {
     uint32_t w = __atomic_load_n(&e->ev_w, __ATOMIC_RELAXED);
@@ -548,9 +559,8 @@ static void finish_rec(Engine *e, Track *t)
             /* the first synced take is one bar long and starts the transport */
             int xf = CD_XFADE < len / 4 ? CD_XFADE : len / 4;
             double play = len - xf;
-            e->tr.cyc = play; e->tr.phase = 0; e->tr.rate = 1.0 / play; e->tr.running = 1;
+            bar_start(e, play); recount(e);
             t->phase0 = 0; t->cyc_rec = play; t->cycles = 1; t->synced = 1;
-            recount(e); bar_moved(e);
         }
     }
     edited(e, t);
@@ -625,8 +635,8 @@ static void handle_cmds(Engine *e, Track *t)
             else if (t->stop_cyc <= 0) quantized_stop(e, t);
         } else if (t->rec_state == ST_ARMED) { t->rec_state = ST_IDLE; t->counting = 0; }
         else if (!e->busy) {
-            int want_sync = t->p[P_SYNC] < 0.5f, midi = follows_now(e), set = eng_tempo_bar(e->p) > 0;
-            int first = want_sync && !midi && !set && !other_synced(e, t);
+            int want_sync = t->p[P_SYNC] < 0.5f, midi = follows_now(e);
+            int first = want_sync && !bar_used(e, t);
             if (want_sync && !first) {
                 if (!e->tr.running || e->p[P_REC_WAIT] > 0.5f || (e->p[P_COUNT_IN] > 0.5f && !midi)) { arm(t, 1); count_in(e, t); }
                 else start_rec(e, t, e->tr.phase, 1, 0);
@@ -749,6 +759,15 @@ typedef struct {
     double scbar;              /* the take's frames per bar for scatter (0: the window is a bar) */
 } TC;
 
+/* the playhead's speed and the voice's own, both signed, from the pitch's and the time's; whether they part, so it is
+ * time-stretched (a clock's drift of a few cents stays tape). Live and in a mixdown alike */
+static int voice_speed(const float *tp, int L, double pitch, double sp, double *speed, double *vr)
+{
+    int rev = tp[P_REVERSE] > 0.5f;
+    *speed = rev ? -sp : sp; *vr = rev ? -pitch : pitch;
+    return tp[P_STRETCH] > 0.5f && L > 2048 && fabs(pitch - sp) > 0.007;
+}
+
 static void prep(const Engine *e, const Track *t, TC *c)
 {
     const float *tp = t->p;
@@ -763,10 +782,7 @@ static void prep(const Engine *e, const Track *t, TC *c)
     c->gate = !sy || e->tr.running;
     c->lock = sy && e->tr.running && fabs(user - 1.0) < 1e-9;
     double sp = sy ? (e->tr.running ? user * t->cyc_rec * e->tr.rate : 0) : user;
-    c->speed = c->rev ? -sp : sp;
-    /* stretched: only when pitch and time part (a clock's drift of a few cents stays tape) */
-    c->vr = c->rev ? -pitch : pitch;
-    c->str = tp[P_STRETCH] > 0.5f && c->L > 2048 && fabs(pitch - sp) > 0.007;
+    c->str = voice_speed(tp, c->L, pitch, sp, &c->speed, &c->vr);
     /* loop decay: each pass of the write head scales the loop by keep, so
      * layers fade away over time and stacked overdubs can't keep growing */
     c->keep = 1.f - clampf(tp[P_DECAY], 0.f, 1.f);
@@ -1041,11 +1057,11 @@ static inline float sc_att_step(Scatter *s, int att)
 }
 
 /* track k's loop through its scatter pattern at the playhead pos: the slice
- * the pattern puts there, faded where it jumps, through the gate */
-static void sc_read(Scatter *s, const float *tp, int k, const float *buf, int len, int ls, int le, int xf,
+ * the pattern puts there, faded where it jumps, through the gate.
+ * sv: the slices time-stretched, at the voice speed vr (NULL: as tape) */
+static void sc_read(Scatter *s, const float *tp, int k, const float *buf, int ls, int le, int xf,
                     double pos, double speed, double bar, int beats, Stretch *sv, double vr, float *l, float *r)
 {
-    (void)len;   /* sv: the slices time-stretched, at the voice speed vr (NULL: as tape) */
     int L = le - xf - ls;
     int n = sc_steps(tp, L, bar, beats);
     double SL = (double)L / n, rel = pos - ls;
@@ -1416,6 +1432,13 @@ int eng_scene_param(int id)
         || (id >= P_FILT_MODE && id <= P_VERB_HICUT) || (id >= P_MSC_MODE && id <= P_MSC_FREEZE);
 }
 
+void eng_scene_clear(Engine *e, int i)
+{
+    e->scene[i].used = 0;
+    if (e->scene_req == i) e->scene_req = -1;
+    if (e->scene_cur == i) e->scene_cur = -1;
+}
+
 void eng_scene_store(Engine *e, int i)
 {
     Scene *s = &e->scene[i];
@@ -1593,7 +1616,7 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                             prep(e, t, c);
                         }
                     } else if (m >= thr) {
-                        int first = t->p[P_SYNC] < 0.5f && !follows_now(e) && !(eng_tempo_bar(p) > 0) && !other_synced(e, t);
+                        int first = t->p[P_SYNC] < 0.5f && !bar_used(e, t);
                         start_rec(e, t, tr->phase, 0, first); prep(e, t, c);
                     }
                 }
@@ -1675,7 +1698,7 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                 float dl, dr;
                 if (c->scat) {
                     /* scatter reads the slices the pattern puts under the playhead */
-                    sc_read(&t->sc, t->p, k, t->buf, t->len, ls, le, xf, t->pos, c->speed, c->scbar, beats,
+                    sc_read(&t->sc, t->p, k, t->buf, ls, le, xf, t->pos, c->speed, c->scbar, beats,
                             c->str ? &t->st : NULL, c->vr, &dl, &dr);
                     if (!c->str) t->st.on = 0;
                     t->xleft = 0;
@@ -1834,7 +1857,6 @@ static UndoLevel level_now(const Track *t, int kind)
     UndoLevel u; memset(&u, 0, sizeof u);
     u.kind = kind; u.len = t->len; u.synced = t->synced;
     u.phase0 = t->phase0; u.cyc_rec = t->cyc_rec; u.cycles = t->cycles;
-    u.loop_start = t->p[P_LOOP_START]; u.loop_end = t->p[P_LOOP_END];
     memcpy(u.p, t->p, sizeof u.p);
     return u;
 }
@@ -1889,7 +1911,7 @@ static int undo_step(Engine *e, Track *t, UndoLevel *from, int *nf, UndoLevel *t
     } else {
         swap_buf(e, t, u.data);
         if (u.kind == UNDO_PASTE) memcpy(t->p, u.p, sizeof t->p);
-        take_state(t, u.len, u.synced, u.phase0, u.cyc_rec, u.cycles, u.loop_start, u.loop_end);
+        take_state(t, u.len, u.synced, u.phase0, u.cyc_rec, u.cycles, u.p[P_LOOP_START], u.p[P_LOOP_END]);
     }
     t->undo_bytes += take_bytes(was.len); t->undo_bytes -= take_bytes(u.len);
     --*nf;
@@ -1943,7 +1965,7 @@ int eng_undo(Engine *e, int ti)
         __atomic_fetch_and(&t->cmd, ~CMD_CLEAR, __ATOMIC_ACQ_REL);
         t->overdub = 0; t->clear_pending = 0; t->playing = 0; t->rec_state = ST_IDLE;
         t->len = t->rec_pos = u->len;
-        t->p[P_LOOP_START] = u->loop_start; t->p[P_LOOP_END] = u->loop_end;
+        t->p[P_LOOP_START] = u->p[P_LOOP_START]; t->p[P_LOOP_END] = u->p[P_LOOP_END];
         int ls, le; eng_loop_range(e, ti, &ls, &le);
         t->pos = ls; t->snap = 1;
         t->redo[t->redo_n++] = *u;
@@ -2048,9 +2070,8 @@ void eng_set_bar(Engine *e, double cyc)
     if (follows_now(e)) return;
     double set = eng_tempo_bar(e->p);
     if (set > 0) cyc = set;
-    e->tr.cyc = cyc; e->tr.phase = 0; e->tr.rate = cyc > 0 ? 1.0 / cyc : 0; e->tr.running = cyc > 0;
     e->clk_beat = -1;
-    bar_moved(e);
+    bar_start(e, cyc);
 }
 
 int eng_swap(Engine *e, int a, int b)
@@ -2063,13 +2084,10 @@ int eng_swap(Engine *e, int a, int b)
     /* the sticks' and the X/Y pad's hold on a lane stays with the lane */
     float bd = x->bend, xy = x->xy; x->bend = y->bend; x->xy = y->xy; y->bend = bd; y->xy = xy;
     unsigned v = (x->version > y->version ? x->version : y->version) + 1;
-    x->version = y->version = v;
-    edited(e, x); edited(e, y);
+    x->version = y->version = v;   /* (edit goes with the take: it is the same one) */
     pthread_mutex_unlock(&e->buf_mx);
     return 1;
 }
-
-int eng_bar_used(const Engine *e) { return follows_now(e) || eng_tempo_bar(e->p) > 0 || other_synced(e, NULL); }
 
 /* the frames of input kept for track t (its own, Per track) */
 static double cap_room(const Engine *e) { return (e->trk_in ? CD_CAP_RING_T : CD_CAP_RING) - CD_SR; }
@@ -2159,11 +2177,10 @@ void eng_set_buffer(Engine *e, int ti, const float *st, int frames)
             memcpy(t->buf + 2 * (size_t)frames, t->buf, sizeof(float) * 2 * CD_XFADE);
             t->len = t->rec_pos = frames + CD_XFADE;
             t->cycles = whole; t->cyc_rec = frames / whole; t->phase0 = 0; t->synced = 1;
-        } else if (!follows_now(e) && !(set > 0) && !other_synced(e, t)) {
+        } else if (!bar_used(e, t)) {
             /* the only synced track: it sets the bar */
-            e->tr.cyc = play; e->tr.phase = 0; e->tr.rate = 1.0 / play; e->tr.running = 1;
+            bar_start(e, play);
             t->phase0 = 0; t->cyc_rec = play; t->cycles = 1; t->synced = 1;
-            bar_moved(e);
         } else if (cyc > 0) {
             /* fit it to the nearest whole length (a slight varispeed) */
             double c = snap_near(play / cyc);
@@ -2199,9 +2216,7 @@ int eng_mix_begin(Engine *e, Mixdown *m, int max_frames)
         int rev = tp[P_REVERSE] > 0.5f;
         int sy = lock_mode(t) && cyc > 0;
         double sp = sy ? user * t->cyc_rec / cyc : user;
-        m->speed[k] = rev ? -sp : sp;
-        m->vr[k] = rev ? -pitch : pitch;
-        m->str[k] = tp[P_STRETCH] > 0.5f && L > 2048 && fabs(pitch - sp) > 0.007;
+        m->str[k] = voice_speed(tp, L, pitch, sp, &m->speed[k], &m->vr[k]);
         eq_prep(&m->eq[k], tp);
         if (sy) {
             /* from bar 1, where it would play there */
@@ -2290,7 +2305,7 @@ void eng_mix_render(Engine *e, Mixdown *m, float *mix, float *stems[CD_TRACKS], 
             for (int i = 0; i < b; i++) {
                 float l, r;
                 pp = wrap(pp, ls, L);
-                if (scat) sc_read(&m->sc[k], m->tp[k], k, t->buf, t->len, ls, le, xf, pp, m->speed[k], scbar, beats,
+                if (scat) sc_read(&m->sc[k], m->tp[k], k, t->buf, ls, le, xf, pp, m->speed[k], scbar, beats,
                                   m->str[k] ? &m->st[k] : NULL, m->vr[k], &l, &r);
                 else if (m->str[k]) st_read(&m->st[k], t->buf, ls, le, xf, pp, m->speed[k], m->vr[k], &l, &r);
                 else loop_at(t->buf, ls, le, xf, pp, &l, &r);

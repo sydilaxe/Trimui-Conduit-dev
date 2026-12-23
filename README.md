@@ -101,7 +101,6 @@ MIDI · FILES), and **B** or another SELECT tap to put it away. The sound carrie
 A page with more than fits at a readable size goes on to a second screen: keep pressing ↓ (the
 line along the bottom says what's there).
 FILES saves the mix and every track, the selected track or the session, and opens, loads or deletes them.
-(`CONDUIT_GRID=0` still gives the old layout of lists and tabs.)
 
 Everything acts on the **selected track** (highlighted; ↑ / ↓ on either screen, or hold START and press ↑ / ↓ while a pop-up is up).
 
@@ -121,7 +120,7 @@ Everything acts on the **selected track** (highlighted; ↑ / ↓ on either scre
 | START + L1 / R1 | Previous / next [scene](#scenes) |
 | START + R2 | Keep the mix as the next empty scene |
 | START + L2 | Tap the tempo (four taps or more) |
-| L2 / R2 | Held, in a pop-up: fine / coarse for ←→ (`CONDUIT_GRID=0`: a tap picks the previous / next track) |
+| L2 / R2 | Held, in a pop-up: fine / coarse for ←→ |
 | SELECT (tap) | Settings pop-up up / down |
 | D-pad ↑↓ | Main screen: track above / below. In a pop-up: select setting, down a column, then on to the top of the next |
 | D-pad ←→ | In a pop-up: change value (hold **L2** for fine, **R2** for coarse) |
@@ -272,10 +271,9 @@ click; on a synced track the window keeps its place in the bar.
 
 The screen is laid out like a row of raw-aluminium pedals: the four track
 lanes fill a plate of their own, and each settings pop-up is a plate that comes
-up over them, its pages' tabs along the top and its settings in titled columns with stamped names (two short settings
+up over them, its pages' tabs along the top and its settings in titled columns with their names in black (two short settings
 often share a row). A setting is a black knob in one of three sizes, as on the pedals (big for a column's main
-setting, small for trims like *Fine* and *Rotate*; its value on tape beside or over it, and on tabs
-with few rows its name stamped under it), a
+setting, small for trims like *Fine* and *Rotate*; its value on tape over it, its name under it), a
 selector knob for a list of choices (Filter, Channels, Slice), or a mini toggle
 for on / off and two- or three-way choices (1 / 0, Sync / Free). The light shows
 what's going on: each track's lamp, in a ring of LEDs going round with its loop,
@@ -288,10 +286,9 @@ things are set (Amount when the steps are Euclidean, the delay's Time when
 it's synced) is greyed out. Names and values are short in the cells (*Fdbk*,
 *1/8T*, *L60*); the footer shows the selected setting in full. The IN / OUT
 meters are the LED ladders at the top right. MIDI and FILES are
-lists that scroll. (`CONDUIT_GRID=0` brings back the old one-row-per-setting
-lists.)
+lists that scroll.
 
-The **EFFECTS** tab holds everything after the tracks, in five columns:
+The **EFFECTS** tab holds everything after the tracks, on two screens:
 
 - **Drive · crush · filter** and **Delay** are the master FX chain that each
   track's **FX send** feeds. The delay has *Mix*, *Sync* (free ms, or 1/16 …
@@ -580,7 +577,8 @@ input's settings aren't part of it.
 
 The **autosave** (MIX page) writes the same thing by itself every 20 seconds or so when something has changed and
 nothing is being recorded or overdubbed, and as Conduit closes. Only loops that changed are written again. The next
-start keeps it as **LAST**, until the start after that; set to *Reopen*, Conduit opens it at once. A session is always
+start keeps it as **LAST**, until the start after that; set to *Reopen*, Conduit opens it at once (left alone, it stays
+*LAST*: nothing is written until something changes). A session is always
 written whole before it replaces the old one.
 
 Sessions are folders in `recordings/_sessions/`: a text file and a 32-bit float WAV for each loop. A full

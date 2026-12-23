@@ -22,7 +22,8 @@ pitch. Tape-style stays the default.
 
 **New: redo** (START + B), **double a loop** (START + X), **copy** (START + Y) and **swap** (START + ← / →) tracks.
 
-**Easier to read:** the settings pop-ups use the whole screen, with bigger knobs, switches and text.
+**Easier to read:** the settings pop-ups use the whole screen, with bigger knobs, switches and text, and the lettering is
+plain solid black in place of stamped metal.
 
 **Fixed:** a crash that could happen when a track was erased while its waveform was on screen.
 

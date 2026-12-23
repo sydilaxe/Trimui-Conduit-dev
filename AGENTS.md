@@ -34,8 +34,9 @@ buffers go through `bury`, never `free` under the audio lock. Anything added to 
 a session when `sess_param` says so, and with a scene when `eng_scene_param` does; both use the `PKEY` names, so never
 rename one.
 
-The settings pop-ups are laid out by `GRID` in `src/main.c`: at most three columns of three rows on a screen, and `GBREAK` starts
-a page's second screen. Keep new controls at that size rather than squeezing more in.
+The settings pop-ups are laid out by `GRID` in `src/main.c`: at most three columns of three rows (the scenes: four) on a screen, and
+`GBREAK` starts a page's second screen. UP / DOWN follow `GRID` too (`PAGE_ROWS` is made from it).
+A setting changed by hand, from the buttons or MIDI, goes through `set_param`: a rule about one belongs there. Keep new controls at that size rather than squeezing more in.
 
 The build follows the other TrimUI apps (sydilaxe/Trimui-RadioScan-dev, Trimui-Columbiastreet-dev):
 `make all` cross-compiles `build/trimui/conduit` with zig (aarch64, glibc 2.28) against the SDL2 headers
