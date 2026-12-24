@@ -231,6 +231,12 @@ int sess_read(Engine *e, const char *dir, SessLoad *l)
     memcpy(l->g, e->p, sizeof l->g);
     for (int k = 0; k < CD_TRACKS; k++) memcpy(l->t[k], def, sizeof def);
     for (int i = 0; i < CD_SCENES; i++) { memcpy(l->scene[i].g, e->p, sizeof l->g); for (int k = 0; k < CD_TRACKS; k++) memcpy(l->scene[i].t[k], def, sizeof def); }
+    /* one from before the effects had a move has none */
+    float gdef[P_COUNT]; eng_default_params(gdef);
+    for (int id = P_FMV_TO; id <= P_FMV_DEPTH; id++) {
+        l->g[id] = gdef[id]; l->seen[id] = 1;
+        for (int i = 0; i < CD_SCENES; i++) l->scene[i].g[id] = gdef[id];
+    }
     char p[PATHN + 100], line[256], file[CD_TRACKS][48] = { "" };
     int frames[CD_TRACKS] = { 0 }, ours = 0, whole = 0;
     double ph[CD_TRACKS] = { 0 }, cr[CD_TRACKS] = { 0 }, cy[CD_TRACKS] = { 0 }; int syn[CD_TRACKS] = { 0 };
@@ -306,7 +312,7 @@ void sess_put(Engine *e, SessLoad *l)
     }
     for (int id = P_TRACK_N; id < P_COUNT; id++) if (l->seen[id]) e->p[id] = l->g[id];
     memcpy(e->scene, l->scene, sizeof e->scene);
-    e->scene_cur = l->scene_cur; e->scene_req = -1;
+    e->scene_cur = l->scene_cur; e->scene_req = -1; e->glide.on = 0;
     eng_set_bar(e, l->cyc);
     /* its folder holds these takes: saving it again needn't write them */
     SessSnap s; sess_snap(e, &s);

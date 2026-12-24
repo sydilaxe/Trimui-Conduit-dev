@@ -29,6 +29,8 @@ typedef enum {
     P_STRETCH,                 /* pitch as tape (speed and pitch together), or time-stretched (it stays in time) */
     P_EQ_LOW, P_EQ_MID, P_EQ_HIGH,   /* the track's own EQ, dB */
     P_TFILT, P_TRES,           /* ... and filter: one knob, low-pass to the left, high-pass to the right, 0 off */
+    /* two moves: what each moves (MV_*, motion.h), its shape, rate and depth (-1..1) */
+    P_MV1_TO, P_MV1_SHAPE, P_MV1_RATE, P_MV1_DEPTH, P_MV2_TO, P_MV2_SHAPE, P_MV2_RATE, P_MV2_DEPTH,
     P_TRACK_N,
     /* global (Engine.p) */
     P_MASTER = P_TRACK_N, P_MONITOR,
@@ -40,6 +42,7 @@ typedef enum {
     /* the reverb (its own send) */
     P_VERB_TYPE, P_VERB_TIME, P_VERB_LEVEL, P_VERB_PRE, P_VERB_SIZE, P_VERB_DAMP, P_VERB_DIFF,
     P_VERB_WIDTH, P_VERB_LOWCUT, P_VERB_HICUT,
+    P_FMV_TO, P_FMV_SHAPE, P_FMV_RATE, P_FMV_DEPTH,   /* the effects' own move (FMV_*) */
     /* IO */
     P_IN_GAIN, P_TRIGGER, P_THRESH, P_AUTOPLAY, P_SAVE_FMT, P_DUB_ALIGN,
     P_IN_CHAN, P_OUT_MONO,     /* which input channels are taken; the output in mono */
@@ -58,6 +61,7 @@ typedef enum {
     P_CLICK, P_CLICK_LVL,      /* metronome (CLICK_*), how loud */
     P_COUNT_IN,                /* bars counted in before a synced take: 0, 1, 2 */
     P_SCENE_WHEN,              /* a scene comes in on the bar (0) or at once (1) */
+    P_SCENE_GLIDE,             /* ... and glides in over 0 (it doesn't), 1/2, 1, 2, 4, 8, 16 bars (0-6) */
     P_CAP_BARS,                /* capture: the last 1, 2, 4, 8 bars (0-3) */
     P_AUTOSAVE,                /* the app keeps the session as it goes */
     /* multichannel (the app routes it, src/route.c; brickio only): on / off,
@@ -138,6 +142,9 @@ typedef struct {
 /* a loop window as it plays: [ls, le - xf), its first xf frames blended with the xf after its end */
 typedef struct { int ls, le, xf; } LoopWin;
 
+/* a move: Follow's level, and where it is now (-1..1; Follow 0..1) */
+typedef struct { float env; volatile float out; } MoveState;
+
 /* the glue compressor (stereo-linked, RMS, soft knee) */
 typedef struct { float det, hp, gr, g, gt; int cnt; } Glue;
 
@@ -156,6 +163,7 @@ typedef struct {
     long cg; int cn, cvalid;
     float ctp[P_SC_EVOLVE - P_SC_MODE + 1];
     int c_hit, c_slice, c_rev, c_rep, c_mute; double c_where;
+    int hold;                  /* a move is on Amount: that alone doesn't change a step already playing */
 } Scatter;
 
 /* Undo: up to CD_UNDO_LEVELS steps per track, newest last. An overdub keeps a
@@ -185,6 +193,7 @@ typedef struct {
     float hp[2];               /* the repeats' low-cut */
     double wow_ph;             /* the delay's tape wobble */
     float cutoff_s;            /* smoothed cutoff 0..1 */
+    float fb_s, mix_s;         /* the delay's feedback and mix as the last block ended (a change is spread over the next) */
 } FxState;
 
 typedef struct {
@@ -241,6 +250,10 @@ typedef struct {
     Scatter sc;                /* audio thread */
     Stretch st;
     TrackEq eq;
+    MoveState mv[2];
+    volatile float win;        /* how far a move has taken the window (mv_put_window) */
+    int turn;                  /* the loop came round: it may go on to the next place */
+    double wob;                /* tape: how far a move has pulled it ahead of its place (frames) */
     volatile int sc_pos_i;     /* where scatter reads (-1: off), for the UI */
     volatile int sc_step_i;    /* ... the step it's in, and times round the loop */
     volatile long sc_pass_i;
@@ -292,6 +305,15 @@ typedef struct {
 #define CD_SCENES 4
 typedef struct { int used; float t[CD_TRACKS][P_TRACK_N], g[P_COUNT]; } Scene;
 int eng_scene_param(int id);   /* a setting a scene holds */
+/* a scene on its way in: the settings slide over, switches change half way. One that's changed by hand
+ * meanwhile is left as it is then */
+typedef struct {
+    volatile int on;
+    volatile float at;         /* 0..1 */
+    double bars;
+    Scene from, to, last;      /* last: what was written, to tell a change by hand */
+    uint8_t tskip[CD_TRACKS][P_TRACK_N], gskip[P_COUNT];
+} Glide;
 
 /* Capture: the input is always kept, the last 43 s of what a take would record
  * (and 21 s of each track's own, Per track) */
@@ -343,6 +365,9 @@ typedef struct {
     float clk_ph; int clk_n; long clk_beat; float clk_hz;   /* the metronome (clk_n: frames into a click, -1: none) */
     Scene scene[CD_SCENES];    /* written by the UI [lock] */
     volatile int scene_req, scene_cur;   /* waiting for the bar; the one last brought in (-1: none) */
+    Glide glide;
+    MoveState fmv;             /* the effects' move */
+    float in_lev[CD_TRACKS + 1];   /* the last block's input, each track's (Per track) and the shared one, for Follow */
     float *cap_ring, *cap_trk; /* what came in, by frame count (out_total) */
     uint64_t cap_run0;         /* the bar has run on evenly since this frame */
     double cap_cyc;            /* ... at this length */
@@ -433,6 +458,7 @@ int  eng_capture_take(Engine *e, const CapReq *r, Take *k);   /* 1, 0: silence (
 void eng_scene_store(Engine *e, int i);            /* [lock] */
 void eng_scene_clear(Engine *e, int i);            /* [lock] */
 int  eng_scene_recall(Engine *e, int i);           /* on the bar, or at once (Scenes change); 0: it's empty */
+double eng_glide_bars(const float *p);              /* how long a scene takes to glide in (0: it doesn't) */
 void eng_reset_track_tone(float *tp);              /* the EQ and filter flat */
 float eng_tfilt_hz(float knob);                    /* the track filter's cutoff */
 int eng_bar_used(const Engine *e);                 /* something is on the bar: a clock, a set tempo or a synced loop (not just one erased since) */
@@ -444,6 +470,7 @@ void eng_set_buffer(Engine *e, int t, const float *st, int frames); /* [lock] */
 /* the playable loop of track t is [ls, le) (the 10 ms seam crossfade is
  * already taken off le) */
 void eng_loop_range(const Engine *e, int t, int *ls, int *le);
+void eng_play_range(const Engine *e, int t, int *ls, int *le);   /* ... where a move has it now */
 double eng_rate(const float *tp, float bend);
 /* scatter: the steps in a loop window L frames long (bar: the take's frames
  * per bar, 0 if it has none: the window is a bar), the steps in a bar, the
@@ -478,6 +505,10 @@ typedef struct {
     int on[CD_TRACKS], ls[CD_TRACKS], le[CD_TRACKS], xf[CD_TRACKS];
     float gl[CD_TRACKS], gr[CD_TRACKS], mute[CD_TRACKS], send[CD_TRACKS], vsend[CD_TRACKS], dc[CD_TRACKS][2];
     Scatter sc[CD_TRACKS];
+    /* the moves; what they do to the pitch (as live: Track.wob, .win, .turn), and the jump to a moved window */
+    MoveState mv[CD_TRACKS][2], fmv;
+    LoopWin xwin[CD_TRACKS];
+    double wob[CD_TRACKS], xpos[CD_TRACKS]; int xleft[CD_TRACKS], turn[CD_TRACKS]; float win[CD_TRACKS], xy[CD_TRACKS];
     MScat msc;                 /* ring only while master scatter is on */
     uint64_t msc_f;            /* frames through it, the thrown-away first pass included */
     FxState fx;

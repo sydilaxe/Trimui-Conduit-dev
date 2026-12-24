@@ -12,7 +12,7 @@ int verb_init(Verb *v)
     v->pre = calloc((size_t)v->pre_cap * 2, sizeof(float));
     if (!v->pre || bloom_init(&v->bloom, 1.024)) { verb_free(v); return -1; }
     mv2_init(&v->mv);
-    v->type = -1;
+    v->type = -1; v->lev = -1.f;
     return 0;
 }
 
@@ -102,8 +102,10 @@ void verb_process(Verb *v, const float *p, float *buf, int n)
     }
 
     /* width (mid / side) and level */
-    float wd = p[P_VERB_WIDTH], lev = p[P_VERB_LEVEL];
+    float wd = p[P_VERB_WIDTH], lev = v->lev < 0.f ? p[P_VERB_LEVEL] : v->lev, dl = (p[P_VERB_LEVEL] - lev) / n;
+    v->lev = p[P_VERB_LEVEL];
     for (int i = 0; i < n; i++) {
+        lev += dl;             /* (a change is spread over the block) */
         float m = 0.5f * (buf[2 * i] + buf[2 * i + 1]), s = 0.5f * (buf[2 * i] - buf[2 * i + 1]) * wd;
         buf[2 * i] = (m + s) * lev;
         buf[2 * i + 1] = (m - s) * lev;
