@@ -148,3 +148,12 @@ void cm_link_status(int *followers, int *follow_state)
     *followers = mcio_links();
     *follow_state = link_follow_state();
 }
+
+int cm_link_leads(void) { return link_follow_state() == 2; }
+
+void cm_wifi_pos(double pos16, double bpm, int playing, double t)
+{
+    lock();
+    if (M.e) eng_wifi_pos(M.e, pos16, bpm, playing, t);
+    unlock();
+}

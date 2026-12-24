@@ -488,7 +488,7 @@ void eng_push_lanes(Engine *e, const float *lanes, int frames) { push_frames(e, 
 static int follows_now(const Engine *e)
 {
     int m = (int)(e->p[P_CLOCK] + 0.5f);
-    return m == CLOCK_MIDI || (m == CLOCK_AUTO && e->tr.following);
+    return m == CLOCK_MIDI || (e->tr.following && (m == CLOCK_AUTO || e->tr.wifi));
 }
 
 /* something is on the bar, but for that track: a clock, a set tempo or a synced loop */
@@ -508,6 +508,11 @@ static void ev_push(Engine *e, uint8_t msg, double t, double pos, double bpm)
 void eng_link_pos(Engine *e, double pos16, double bpm, int playing, double t)
 {
     ev_push(e, playing ? 0xF0 : 0xF1, t, pos16, bpm);
+}
+
+void eng_wifi_pos(Engine *e, double pos16, double bpm, int playing, double t)
+{
+    ev_push(e, playing ? 0xF2 : 0xF3, t, pos16, bpm);
 }
 
 int eng_heard(Engine *e, double t, double *pos16, double *bpm, int *running, int *following)
@@ -1444,6 +1449,7 @@ static void transport_follow(Engine *e, const float *p, double now)
 {
     Transport *tr = &e->tr;
     const int N = CD_PPQ * 4;
+    int mode = (int)(p[P_CLOCK] + 0.5f);
     int ignore = p[P_CLOCK_START] > 0.5f;   /* the clock's Start / Stop / Continue pass by */
     uint32_t w = __atomic_load_n(&e->ev_w, __ATOMIC_ACQUIRE), r = e->ev_r;
     while (r != w) {
@@ -1453,7 +1459,10 @@ static void transport_follow(Engine *e, const float *p, double now)
         case 0xFB: if (ignore) break; tr->ext_run = 1; tr->seen_transport = 1; tr->locked = 0; break;
         case 0xFC: if (ignore) break; tr->ext_run = 0; tr->seen_transport = 1; break;
         case 0xF0: case 0xF1: /* a leading Brick's position */
-            tr->lk_t = ev.t; tr->lk_pos = ev.pos; tr->lk_bpm = ev.bpm; tr->lk_play = ev.msg == 0xF0;
+            if (mode == CLOCK_INTERNAL) break;
+            /* fall through */
+        case 0xF2: case 0xF3: /* ... over Wi-Fi */
+            tr->lk_t = ev.t; tr->lk_pos = ev.pos; tr->lk_bpm = ev.bpm; tr->lk_play = !(ev.msg & 1); tr->lk_wifi = ev.msg >= 0xF2;
             break;
         case 0xF8: {
             double last = tr->hist[(tr->hist_w + N - 1) % N];
@@ -1489,8 +1498,8 @@ static void transport_follow(Engine *e, const float *p, double now)
     int linked = tr->lk_t > 0 && now - tr->lk_t < 0.5 && tr->lk_bpm >= 20;
     if (linked)
         tr->bpm = tr->lk_bpm;
-    int mode = (int)(p[P_CLOCK] + 0.5f);
-    tr->following = mode == CLOCK_MIDI || (mode == CLOCK_AUTO && (linked || iv > 0));
+    tr->wifi = linked && tr->lk_wifi;
+    tr->following = tr->wifi || mode == CLOCK_MIDI || (mode == CLOCK_AUTO && (linked || iv > 0));
     tr->linked = tr->following && linked;
 
     if (!tr->following) {

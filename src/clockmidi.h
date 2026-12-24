@@ -29,6 +29,10 @@ void cm_devices(char *out, int sz);   /* names of the open ports, "" if none */
  * for a leader, 2 a leader sending */
 void cm_link_status(int *followers, int *follow_state);
 
+/* wifisync.h's: a leading Brick on the USB link; a leader's position over Wi-Fi, to the engine */
+int cm_link_leads(void);
+void cm_wifi_pos(double pos16, double bpm, int playing, double t);
+
 /* the clock out, stepped: the bytes to send for the sound heard at pos16
  * (16ths since the transport started) while run */
 typedef struct { int running, pending; long sent, cont_at; } MidiClockOut;

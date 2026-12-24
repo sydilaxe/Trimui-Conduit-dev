@@ -22,13 +22,13 @@ APP      := conduit
 APPDIR   := Apps/Conduit
 SDL_INC  := third_party/SDL2-2.30.9-headers
 SRC      := src/main.c src/dsp.c src/motion.c src/route.c src/wav.c src/clockmidi.c src/bloom.c src/midiverb2.c src/verb.c \
-            src/update.c src/applog.c src/session.c
+            src/update.c src/applog.c src/session.c src/wifisync.c
 # lib/brickio: the TrimUI apps' shared code (copied from sydilaxe/Brickio-dev, see lib/brickio/BRICKIO_VERSION): the
 # USB audio, MIDI and the clock's wiring (mclock.c and aclock.c come with it; Conduit's engine keeps its own clock, src/clockmidi.c),
 # the link between Bricks (clock and sound), and the updater with its HTTPS
 BIO_MIDI := lib/brickio/midi.c lib/brickio/mclockio.c lib/brickio/mclock.c lib/brickio/aclock.c lib/brickio/linkpos.c lib/brickio/link.c
 BRICKIO  := lib/brickio/usbaudio.c lib/brickio/aring.c lib/brickio/duplex.c lib/brickio/tune.c lib/brickio/kdrv.c lib/brickio/uapanel.c lib/brickio/padnav.c lib/brickio/namepop.c lib/brickio/samplefs.c lib/brickio/uaroute.c \
-            $(BIO_MIDI) lib/brickio/blink.c lib/brickio/blinkio.c lib/brickio/blinkauto.c lib/brickio/https.c lib/brickio/appupdate.c
+            $(BIO_MIDI) lib/brickio/blink.c lib/brickio/blinkio.c lib/brickio/blinkauto.c lib/brickio/https.c lib/brickio/appupdate.c lib/brickio/sync.c
 HDR      := $(wildcard src/*.h lib/brickio/*.h)
 VERSION  ?= $(shell sed -n 's/^\#define CONDUIT_VERSION "\([^"]*\)".*/\1/p' src/main.c)
 
@@ -114,6 +114,11 @@ build/test_looper: tests/test_looper.c src/session.c src/session.h src/wav.c src
 	@mkdir -p build
 	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ tests/test_looper.c src/session.c src/wav.c src/dsp.c src/motion.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
 
+# tempo over Wi-Fi: following a leader, and being one, without the network
+build/test_wifisync: tests/test_wifisync.c src/wifisync.c src/dsp.c src/motion.c src/bloom.c src/midiverb2.c src/verb.c lib/brickio/sync.c lib/brickio/aclock.c $(HDR)
+	@mkdir -p build
+	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -Ilib/brickio -o $@ $(filter %.c,$^) -lm -lpthread
+
 # the moves (src/motion.c), live and in a mixdown, and scenes that glide in
 build/test_motion: tests/test_motion.c src/dsp.c src/motion.c src/bloom.c src/midiverb2.c src/verb.c src/dsp.h src/motion.h src/bloom.h src/midiverb2.h src/verb.h
 	@mkdir -p build
@@ -124,10 +129,11 @@ build/test_route: tests/test_route.c src/route.c src/route.h lib/brickio/uaroute
 	@mkdir -p build
 	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -Ilib/brickio -o $@ tests/test_route.c src/route.c lib/brickio/uaroute.c src/dsp.c src/motion.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
 
-test: build/test_dsp build/test_looper build/test_motion build/test_route build/test_aring build/test_duplex
+test: build/test_dsp build/test_looper build/test_motion build/test_wifisync build/test_route build/test_aring build/test_duplex
 	build/test_dsp
 	build/test_looper
 	build/test_motion
+	build/test_wifisync
 	build/test_route
 	build/test_aring
 	build/test_duplex
