@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "dsp.h"
+#include "motion.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,9 @@ double eng_clock(void)
     return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 
+/* a move's four settings: nothing yet, a slow sine half way */
+static void eng_default_move(float *mp) { mp[0] = MV_NONE; mp[1] = MV_SINE; mp[2] = 2.f; mp[3] = 0.5f; }
+
 void eng_default_track(float *tp)
 {
     memset(tp, 0, sizeof(float) * P_TRACK_N);
@@ -34,6 +38,7 @@ void eng_default_track(float *tp)
     tp[P_SC_TRIG] = SC_TRIG_EUCLID; tp[P_SC_HITS] = 5.f; tp[P_SC_STEPS] = 0.f; tp[P_SC_ROT] = 0.f; tp[P_SC_EVOLVE] = 0.f;
     tp[P_SC_ATTACK] = 3.f;
     tp[P_STRETCH] = 0.f;
+    for (int j = 0; j < 2; j++) eng_default_move(tp + P_MV1_TO + j * (P_MV2_TO - P_MV1_TO));
     eng_reset_track_tone(tp);
 }
 
@@ -63,7 +68,7 @@ void eng_default_params(float *p)
     p[P_CLOCK_START] = START_FOLLOW; p[P_CLOCK_OUT] = 0.f;   /* nothing goes out until asked */
     p[P_START_OUT] = 1.f; p[P_IN_DIV] = CLKDIV_X1; p[P_OUT_DIV] = CLKDIV_X1;
     p[P_TEMPO_ON] = 0.f; p[P_TEMPO] = 120.f; p[P_CLICK] = CLICK_OFF; p[P_CLICK_LVL] = 0.5f; p[P_COUNT_IN] = 0.f;
-    p[P_SCENE_WHEN] = 0.f; p[P_CAP_BARS] = 1.f; p[P_AUTOSAVE] = 1.f;
+    p[P_SCENE_WHEN] = 0.f; p[P_SCENE_GLIDE] = 0.f; p[P_CAP_BARS] = 1.f; p[P_AUTOSAVE] = 1.f;
     /* multichannel off; when it's on: the mix and the tracks, a shared input, and per track 1-2 ... 7-8 */
     p[P_MC] = 0.f; p[P_MC_OUT] = MC_OUT_MIX_TRACKS; p[P_MC_IN] = MC_IN_SHARED;
     for (int k = 0; k < CD_TRACKS; k++) p[P_TRK_IN1 + k] = (float)(MC_SRC_PAIR1 + k);
@@ -77,6 +82,7 @@ void eng_reset_fx_params(float *p)
     p[P_DLY_MIX] = 0.f;   p[P_PINGPONG] = 0.f;
     p[P_DLY_TONE] = 0.5f; p[P_DLY_LOWCUT] = 20.f; p[P_DLY_WOW] = 0.f; p[P_DLY_WOW_RATE] = 0.8f; p[P_DLY_DRIVE] = 0.f;
     p[P_GLUE] = 0.f; p[P_GLUE_ATT] = 10.f; p[P_GLUE_REL] = 200.f;
+    eng_default_move(p + P_FMV_TO);
 }
 
 void eng_default_verb(float *p)
@@ -116,6 +122,7 @@ void fx_reset(FxState *f, const float *p)
     if (d) memset(d, 0, sizeof(float) * CD_DLY_MAX * 2);
     f->dly_time_s = dly_target(p, 0);
     f->cutoff_s = p[P_CUTOFF];
+    f->fb_s = clampf(p[P_DLY_FB], 0.f, 0.95f); f->mix_s = p[P_DLY_MIX];
 }
 
 void fx_block(FxState *f, const float *p, double bar, float *st, int n)
@@ -124,8 +131,10 @@ void fx_block(FxState *f, const float *p, double bar, float *st, int n)
     float drive = p[P_DRIVE];
     int bits = (int)p[P_BITS];
     int downs = (int)p[P_DOWNS];
-    float fb = clampf(p[P_DLY_FB], 0.f, 0.95f);
-    float mix = p[P_DLY_MIX];
+    /* a change of these is spread over the block, so a moving one isn't heard as steps */
+    float fb = f->fb_s, dfb = (clampf(p[P_DLY_FB], 0.f, 0.95f) - fb) / n;
+    float mix = f->mix_s, dmix = (p[P_DLY_MIX] - mix) / n;
+    f->fb_s = clampf(p[P_DLY_FB], 0.f, 0.95f); f->mix_s = p[P_DLY_MIX];
     int ping = p[P_PINGPONG] > 0.5f;
     float tgt = dly_target(p, bar);
     /* the repeats: how dark (tone: 1-16 kHz), how thin (low-cut), how they
@@ -150,6 +159,7 @@ void fx_block(FxState *f, const float *p, double bar, float *st, int n)
 
     for (int i = 0; i < n; i++) {
         float x[2] = { st[2 * i], st[2 * i + 1] };
+        fb += dfb; mix += dmix;
         if (drive > 0.001f) { x[0] = tanhf(x[0] * drg) * dnorm; x[1] = tanhf(x[1] * drg) * dnorm; }
         if (downs > 1) {
             if (f->hold_n <= 0) { f->hold[0] = x[0]; f->hold[1] = x[1]; f->hold_n = downs; }
@@ -424,6 +434,14 @@ static void loop_region(int len, const float *tp, int *ls, int *le, int *xf)
 void eng_loop_range(const Engine *e, int t, int *ls, int *le)
 {
     int xf; loop_region(e->trk[t].len, e->trk[t].p, ls, le, &xf); *le -= xf;
+}
+
+void eng_play_range(const Engine *e, int t, int *ls, int *le)
+{
+    const Track *tk = &e->trk[t]; float w[P_TRACK_N]; int xf;
+    w[P_LOOP_START] = tk->p[P_LOOP_START]; w[P_LOOP_END] = tk->p[P_LOOP_END];
+    mv_put_window(w, tk->win);
+    loop_region(tk->len, w, ls, le, &xf); *le -= xf;
 }
 
 static int lock_mode(const Track *t) { return t->synced && t->p[P_SYNC] < 0.5f; }
@@ -759,22 +777,53 @@ typedef struct {
     float gl, gr;              /* output gain targets */
     float send, vsend;         /* FX and reverb send targets */
     int scat;                  /* scatter on */
+    const float *tp;           /* the settings it plays with: the track's, or m */
+    float m[P_TRACK_N];        /* ... a copy, moved */
+    double wv;                 /* what a move does to the tape's speed (1: nothing) */
     double scbar;              /* the take's frames per bar for scatter (0: the window is a bar) */
 } TC;
 
 /* the playhead's speed and the voice's own, both signed, from the pitch's and the time's; whether they part, so it is
  * time-stretched (a clock's drift of a few cents stays tape). Live and in a mixdown alike */
-static int voice_speed(const float *tp, int L, double pitch, double sp, double *speed, double *vr)
+static int voice_speed(const float *tp, int L, double pitch, double sp, int moving, double *speed, double *vr)
 {
     int rev = tp[P_REVERSE] > 0.5f;
     *speed = rev ? -sp : sp; *vr = rev ? -pitch : pitch;
-    return tp[P_STRETCH] > 0.5f && L > 2048 && fabs(pitch - sp) > 0.007;
+    return tp[P_STRETCH] > 0.5f && L > 2048 && (moving || fabs(pitch - sp) > 0.007);
+}
+
+/* the level on each side: a pan that is a stereo balance with equal power, unity in the middle */
+static void pan_gains(const float *tp, float vol, float *gl, float *gr)
+{
+    double a = (clampf(tp[P_PAN], -1.f, 1.f) + 1.0) * M_PI / 4;
+    *gl = vol * (float)fmin(1.0, M_SQRT2 * cos(a));
+    *gr = vol * (float)fmin(1.0, M_SQRT2 * sin(a));
+}
+
+/* tape whose speed a move pulls about: it runs ahead of its place and falls behind it, but is always drawn
+ * back (over about a second), so the loop stays on its bar. What it moves by this frame, on top of speed */
+#define WOB_KEEP (1.0 - 1.0 / CD_SR)
+static inline double wobble(double *wob, double wv, double speed)
+{
+    if (wv == 1.0 && *wob == 0.0) return 0.0;
+    double was = *wob, w = (was + (wv - 1.0) * speed) * WOB_KEEP;
+    if (wv == 1.0 && fabs(w) < 0.005) w = 0.0;
+    *wob = w;
+    return w - was;
 }
 
 static void prep(const Engine *e, const Track *t, TC *c)
 {
     const float *tp = t->p;
     memset(c, 0, sizeof *c);
+    double bent = 1.0;
+    int moving = mv_on(tp);
+    if (moving) {
+        memcpy(c->m, tp, sizeof c->m);
+        bent = mv_track(c->m, t->mv); mv_put_window(c->m, t->win);
+        moving = mv_has(tp, MV_PITCH); tp = c->m;
+    }
+    c->tp = tp;
     if (t->len > 1) {
         loop_region(t->len, tp, &c->ls, &c->le, &c->xf);
         c->end = c->le - c->xf; c->L = c->end - c->ls;
@@ -785,16 +834,13 @@ static void prep(const Engine *e, const Track *t, TC *c)
     c->gate = !sy || e->tr.running;
     c->lock = sy && e->tr.running && fabs(user - 1.0) < 1e-9;
     double sp = sy ? (e->tr.running ? user * t->cyc_rec * e->tr.rate : 0) : user;
-    c->str = voice_speed(tp, c->L, pitch, sp, &c->speed, &c->vr);
+    c->wv = tp[P_STRETCH] > 0.5f ? 1.0 : bent;
+    c->str = voice_speed(tp, c->L, pitch * bent, sp, moving, &c->speed, &c->vr);
     /* loop decay: each pass of the write head scales the loop by keep, so
      * layers fade away over time and stacked overdubs can't keep growing */
     c->keep = 1.f - clampf(tp[P_DECAY], 0.f, 1.f);
     c->decay_always = tp[P_DECAY_MODE] > 0.5f && c->keep < 1.f && t->decay_armed;
-    /* pan: a stereo balance with equal power, unity in the middle */
-    float vol = tp[P_MUTE] > 0.5f ? 0.f : tp[P_VOLUME] * clampf(t->xy, 0.f, 1.f);
-    double a = (clampf(tp[P_PAN], -1.f, 1.f) + 1.0) * M_PI / 4;
-    c->gl = vol * (float)fmin(1.0, M_SQRT2 * cos(a));
-    c->gr = vol * (float)fmin(1.0, M_SQRT2 * sin(a));
+    pan_gains(tp, tp[P_MUTE] > 0.5f ? 0.f : tp[P_VOLUME] * clampf(t->xy, 0.f, 1.f), &c->gl, &c->gr);
     c->send = clampf(tp[P_FX_SEND], 0.f, 1.f);
     c->vsend = clampf(tp[P_VERB_SEND], 0.f, 1.f);
     c->scat = tp[P_SC_MODE] >= 0.5f;
@@ -1005,8 +1051,10 @@ static void sc_decide_c(Scatter *s, const float *tp, int track, long g, int st, 
                         int *hit, int *slice, double *where, int *rev, int *rep, int *mute)
 {
     const float *t = tp + P_SC_MODE;
+    enum { AMT = P_SC_AMOUNT - P_SC_MODE };
     int key = nsteps * 64 + beats;
-    if (!s->cvalid || s->cg != g || s->cn != key || memcmp(s->ctp, t, sizeof s->ctp)) {
+    if (!s->cvalid || s->cg != g || s->cn != key || memcmp(s->ctp, t, sizeof s->ctp[0] * AMT) ||
+        (!s->hold && s->ctp[AMT] != t[AMT]) || memcmp(s->ctp + AMT + 1, t + AMT + 1, sizeof s->ctp - sizeof s->ctp[0] * (AMT + 1))) {
         sc_decide(tp, track, g, st, nsteps, beats, &s->c_hit, &s->c_slice, &s->c_where, &s->c_rev, &s->c_rep, &s->c_mute);
         s->cg = g; s->cn = key; s->cvalid = 1; memcpy(s->ctp, t, sizeof s->ctp);
     }
@@ -1430,8 +1478,8 @@ static void transport_update(Engine *e, const float *p)
 
 int eng_scene_param(int id)
 {
-    return (id >= P_VOLUME && id <= P_VERB_SEND) || (id >= P_SC_MODE && id <= P_SC_ATTACK) || (id >= P_EQ_LOW && id <= P_TRES)
-        || (id >= P_FILT_MODE && id <= P_VERB_HICUT) || (id >= P_MSC_MODE && id <= P_MSC_FREEZE);
+    return (id >= P_VOLUME && id <= P_VERB_SEND) || (id >= P_SC_MODE && id <= P_SC_ATTACK) || (id >= P_EQ_LOW && id <= P_MV2_DEPTH)
+        || (id >= P_FILT_MODE && id <= P_FMV_DEPTH) || (id >= P_MSC_MODE && id <= P_MSC_FREEZE);
 }
 
 void eng_scene_clear(Engine *e, int i)
@@ -1456,15 +1504,111 @@ int eng_scene_recall(Engine *e, int i)
     return 1;
 }
 
+/* the settings that slide from one scene to the next; the others are switches (the reverb's size and
+ * pre-delay too: they can't move without a crackle) */
+static int slides(int id)
+{
+    switch (id) {
+    case P_VOLUME: case P_PAN: case P_FX_SEND: case P_VERB_SEND: case P_SC_AMOUNT: case P_SC_GATE: case P_SC_EVOLVE: case P_SC_ATTACK:
+    case P_EQ_LOW: case P_EQ_MID: case P_EQ_HIGH: case P_TFILT: case P_TRES: case P_MV1_DEPTH: case P_MV2_DEPTH:
+    case P_CUTOFF: case P_RESO: case P_DRIVE: case P_BITS: case P_DOWNS: case P_DLY_TIME: case P_DLY_FB: case P_DLY_MIX: case P_DLY_TONE:
+    case P_DLY_LOWCUT: case P_DLY_WOW: case P_DLY_WOW_RATE: case P_DLY_DRIVE: case P_GLUE: case P_GLUE_ATT: case P_GLUE_REL:
+    case P_VERB_TIME: case P_VERB_LEVEL: case P_VERB_DAMP: case P_VERB_DIFF: case P_VERB_WIDTH: case P_VERB_LOWCUT: case P_VERB_HICUT:
+    case P_FMV_DEPTH: case P_MSC_AMOUNT: case P_MSC_GATE: case P_MSC_EVOLVE: case P_MSC_ATTACK: case P_MSC_FB: return 1;
+    }
+    return 0;
+}
+
+static float slid(int id, float a, float b, float x)
+{
+    if (x >= 1.f) return b;
+    if (!slides(id)) return x < 0.5f ? a : b;
+    float v = a + (b - a) * x;
+    return id == P_BITS || id == P_DOWNS ? floorf(v + 0.5f) : v;
+}
+
+double eng_glide_bars(const float *p) { int i = clampi((int)p[P_SCENE_GLIDE], 0, 6); return i ? ldexp(0.5, i - 1) : 0; }
+
+/* the next n frames of a scene coming in. v: where the setting is, last: where this left it */
+static void glide_set(volatile float *v, float *last, uint8_t *skip, float to)
+{
+    if (*skip || *v != *last) { *skip = 1; return; }   /* changed by hand: it stays there */
+    *v = *last = to;
+}
+
+static void glide_step(Engine *e, float *p, int n)
+{
+    Glide *g = &e->glide;
+    const Transport *tr = &e->tr;
+    double at = g->at + n * (tr->running && tr->rate > 0 ? tr->rate : 1.0 / (tr->cyc > 0 ? tr->cyc : 2.0 * CD_SR)) / g->bars;
+    float x = at >= 1.0 - 1e-6 ? 1.f : (float)at;
+    for (int id = 0; id < P_COUNT; id++) {
+        if (!eng_scene_param(id)) continue;
+        if (id >= P_TRACK_N) { glide_set(&e->p[id], &g->last.g[id], &g->gskip[id], slid(id, g->from.g[id], g->to.g[id], x)); p[id] = e->p[id]; continue; }
+        for (int k = 0; k < CD_TRACKS; k++) {
+            const float *a = g->from.t[k], *b = g->to.t[k];
+            float v = slid(id, a[id], b[id], x);
+            if ((a[P_MUTE] > 0.5f) != (b[P_MUTE] > 0.5f) && x < 1.f && !g->tskip[k][P_MUTE]) {
+                /* a mute that changes is a fade: from nothing, or down to it */
+                if (id == P_MUTE) v = 0.f;
+                if (id == P_VOLUME) v = a[P_MUTE] > 0.5f ? b[id] * x : a[id] * (1.f - x);
+            }
+            glide_set(&e->trk[k].p[id], &g->last.t[k][id], &g->tskip[k][id], v);
+        }
+    }
+    g->at = x;
+    if (x >= 1.f) g->on = 0;
+}
+
 static void scene_apply(Engine *e, float *p)
 {
     const Scene *s = &e->scene[e->scene_req];
+    Glide *g = &e->glide;
+    double bars = eng_glide_bars(p);
+    g->on = 0;
+    if (bars > 0) {
+        for (int k = 0; k < CD_TRACKS; k++) memcpy(g->from.t[k], e->trk[k].p, sizeof g->from.t[k]);
+        memcpy(g->from.g, e->p, sizeof g->from.g);
+        g->last = g->from; g->to = *s;
+        memset(g->tskip, 0, sizeof g->tskip); memset(g->gskip, 0, sizeof g->gskip);
+        g->bars = bars; g->at = 0.f; g->on = 1;
+        e->scene_cur = e->scene_req; e->scene_req = -1;
+        return;
+    }
     for (int id = 0; id < P_COUNT; id++) {
         if (!eng_scene_param(id)) continue;
         if (id < P_TRACK_N) for (int k = 0; k < CD_TRACKS; k++) e->trk[k].p[id] = s->t[k][id];
         else p[id] = e->p[id] = s->g[id];
     }
     e->scene_cur = e->scene_req; e->scene_req = -1;
+}
+
+/* the moves over the next n frames: where each is, and a track's window when its loop has come round */
+static void moves_step(Engine *e, const float *p, int done, int n)
+{
+    const Transport *tr = &e->tr;
+    double t = (double)(e->out_total + (uint64_t)done);
+    double bars = tr->running && tr->cyc > 0 ? tr->phase : t / (tr->cyc > 0 ? tr->cyc : 2.0 * CD_SR), secs = t / CD_SR;
+    for (int k = 0; k < CD_TRACKS; k++) {
+        Track *q = &e->trk[k];
+        for (int j = 0; j < 2; j++)
+            mv_step(&q->mv[j], q->p + P_MV1_TO + j * (P_MV2_TO - P_MV1_TO), (unsigned)(2 * k + j + 1), bars, secs, e->in_lev[k], n);
+        if (!mv_has(q->p, MV_WINDOW)) q->win = 0.f;
+        else if (q->turn || q->play_g <= 0.f) q->win = mv_window(q->p, q->mv);
+        q->turn = 0;
+        q->sc.hold = mv_has(q->p, MV_AMOUNT);
+    }
+    mv_step(&e->fmv, p + P_FMV_TO, 2 * CD_TRACKS + 1, bars, secs, e->in_lev[CD_TRACKS], n);
+    e->msc.s.hold = (int)p[P_FMV_TO] == FMV_SCATTER;
+}
+
+/* the settings the effects play with: p, or a copy in m, moved */
+static const float *fx_moved(const float *p, float *m, const MoveState *mv, double cyc)
+{
+    if (p[P_FMV_TO] < 0.5f || p[P_FMV_DEPTH] == 0.f) return p;
+    memcpy(m, p, sizeof(float) * P_COUNT);
+    mv_fx(m, mv, dly_target(p, cyc) * 1000.f / CD_SR);
+    return m;
 }
 
 void eng_render(Engine *e, float *out, int frames) { eng_render_mc(e, out, NULL, frames); }
@@ -1534,7 +1678,11 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                 if (left < n) n = left < 1 ? 1 : (int)left;
             }
         }
-        for (int k = 0; k < CD_TRACKS; k++) { prep(e, &e->trk[k], &tc[k]); eq_prep(&e->trk[k].eq, e->trk[k].p); }
+        if (e->glide.on) glide_step(e, p, n);
+        moves_step(e, p, done, n);
+        float fpm[P_COUNT];
+        const float *fp = fx_moved(p, fpm, &e->fmv, tr->cyc);   /* the effects' settings */
+        for (int k = 0; k < CD_TRACKS; k++) { prep(e, &e->trk[k], &tc[k]); eq_prep(&e->trk[k].eq, tc[k].tp); }
         /* the input for this block, then its effects: what's recorded (recb)
          * and the live input's effects, heard (ifx, ivb) */
         float ifs[BLK];
@@ -1578,11 +1726,17 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
             ifx[2 * i] = il * e->in_gs; ifx[2 * i + 1] = ir * e->in_gs;
             ivb[2 * i] = il * e->in_gv; ivb[2 * i + 1] = ir * e->in_gv;
         }
+        for (int k = 0; k <= CD_TRACKS; k++) e->in_lev[k] = 0.f;
+        for (int i = 0; i < n; i++)
+            for (int k = 0; k <= CD_TRACKS; k++) {
+                float a = trk_in && k < CD_TRACKS ? tlev[i * CD_TRACKS + k] : inlev[i];
+                if (a > e->in_lev[k]) e->in_lev[k] = a;
+            }
         if (print) {
             /* always run while printing, so the delay's and reverb's tails ring
              * out when a send is turned down */
-            fx_block(&e->fx_in, p, tr->cyc, ifx, n);
-            verb_process(&e->verb_in, p, ivb, n);
+            fx_block(&e->fx_in, fp, tr->cyc, ifx, n);
+            verb_process(&e->verb_in, fp, ivb, n);
             /* the FX send splits the input as it does a track's */
             for (int i = 0; i < 2 * n; i++) recb[i] = inb[i] * (1 - ifs[i / 2]) + ifx[i] + ivb[i];
         } else memcpy(recb, inb, sizeof(float) * 2 * (size_t)n);
@@ -1646,15 +1800,18 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                 t->gs += (c->send - t->gs) * 0.004f;
                 t->gv += (c->vsend - t->gv) * 0.004f;
 
-                if (t->play_g <= 0.f || c->L <= 0 || t->rec_state == ST_REC) { t->writing = 0; t->sc.active = 0; t->st.on = 0; eq_rest(&t->eq); continue; }
+                if (t->play_g <= 0.f || c->L <= 0 || t->rec_state == ST_REC) { t->writing = 0; t->wob = 0; t->sc.active = 0; t->st.on = 0; eq_rest(&t->eq); continue; }
                 int ls = c->ls, le = c->le, xf = c->xf, end = c->end, L = c->L;
 
-                /* where it plays this frame */
+                /* where it plays this frame, spd on from the last */
+                double spd = c->speed + wobble(&t->wob, c->wv, c->speed);
                 if (c->lock) {
                     double tg = lock_target(e, t, c);
-                    double nx = t->pos + c->speed, d = tg - wrap(nx, ls, L);
+                    if (t->wob != 0.0) tg = wrap(tg + t->wob, ls, L);
+                    double nx = t->pos + spd, d = tg - wrap(nx, ls, L);
                     if (d > L / 2.0) d -= L; else if (d < -L / 2.0) d += L;
                     if (fabs(d) > JUMP_TOL || win_cut(&t->win_now, ls, le, xf, nx)) { if (!t->snap) start_jump(t, nx); }
+                    else if (fabs(tg - t->pos) > L / 2.0) t->turn = 1;
                     t->pos = tg;
                 } else {
                     int out = t->pos < ls || t->pos >= end;
@@ -1703,7 +1860,7 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                 float dl, dr;
                 if (c->scat) {
                     /* scatter reads the slices the pattern puts under the playhead */
-                    sc_read(&t->sc, t->p, k, t->buf, ls, le, xf, t->pos, c->speed, c->scbar, beats,
+                    sc_read(&t->sc, c->tp, k, t->buf, ls, le, xf, t->pos, spd, c->scbar, beats,
                             c->str ? &t->st : NULL, c->vr, &dl, &dr);
                     if (!c->str) t->st.on = 0;
                     t->xleft = 0;
@@ -1721,10 +1878,14 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                         float ol, orr, wo = (float)t->xleft / CD_FADE;
                         loop_at(t->buf, t->xwin.ls, t->xwin.le, t->xwin.xf, wrap(t->xpos, t->xwin.ls, t->xwin.le - t->xwin.xf - t->xwin.ls), &ol, &orr);
                         dl = dl * (1 - wo) + ol * wo; dr = dr * (1 - wo) + orr * wo;
-                        t->xpos += c->speed; t->xleft--;
+                        t->xpos += spd; t->xleft--;
                     }
                 }
-                if (!c->lock) t->pos = wrap(t->pos + c->speed, ls, L);
+                if (!c->lock) {
+                    double was = t->pos;
+                    t->pos = wrap(was + spd, ls, L);
+                    if (fabs(t->pos - was) > L / 2.0) t->turn = 1;
+                }
                 /* the FX send splits the track: that much goes through the
                  * master FX, the rest past it (dry) */
                 eq_run(&t->eq, &dl, &dr);
@@ -1746,10 +1907,10 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                 tr->bar_edge = floor(tr->phase) > floor(ph0);
             } else tr->bar_edge = 0;
         }
-        fx_block(&e->fx, p, tr->cyc, snd, n);
-        verb_process(&e->verb, p, vb, n);
+        fx_block(&e->fx, fp, tr->cyc, snd, n);
+        verb_process(&e->verb, fp, vb, n);
         for (int i = 0; i < 2 * n; i++) mix[i] += snd[i] + vb[i];
-        msc_block(&e->msc, p, beats, mix, phb, runb, tr->cyc, e->out_total + (uint64_t)done, 0, n);
+        msc_block(&e->msc, fp, beats, mix, phb, runb, tr->cyc, e->out_total + (uint64_t)done, 0, n);
         glue_block(&e->glue, p, mix, n);
         if (print) for (int i = 0; i < 2 * n; i++) mix[i] += ifx[i] + ivb[i];
         /* the input is heard through Conduit only as far as Input monitor
@@ -2191,6 +2352,13 @@ void eng_set_buffer(Engine *e, int ti, const float *st, int frames)
 
 static long gcdl(long a, long b) { while (b) { long t = a % b; a = b; b = t; } return a; }
 
+/* q quarter bars, made long enough for a move to come round in */
+static long whole_move(long q, const float *mp)
+{
+    long mq = lround(ceil(mv_cycle(mp) * 4));
+    return mq > 0 ? q / gcdl(q, mq) * mq : q;
+}
+
 int eng_mix_begin(Engine *e, Mixdown *m, int max_frames)
 {
     memset(m, 0, sizeof *m);
@@ -2213,7 +2381,8 @@ int eng_mix_begin(Engine *e, Mixdown *m, int max_frames)
         int rev = tp[P_REVERSE] > 0.5f;
         int sy = lock_mode(t) && cyc > 0;
         double sp = sy ? user * t->cyc_rec / cyc : user;
-        m->str[k] = voice_speed(tp, L, pitch, sp, &m->speed[k], &m->vr[k]);
+        m->str[k] = voice_speed(tp, L, pitch, sp, mv_has(tp, MV_PITCH), &m->speed[k], &m->vr[k]);
+        m->turn[k] = 1;
         eq_prep(&m->eq[k], tp);
         if (sy) {
             /* from bar 1, where it would play there */
@@ -2234,15 +2403,14 @@ int eng_mix_begin(Engine *e, Mixdown *m, int max_frames)
                 if (tp[P_SC_TRIG] >= 0.5f && eq >= 1 && fabs(eqf - eq) < 1e-6) q = q / gcdl(q, eq) * eq;
             }
             else if (bars * cyc > longest) longest = bars * cyc;
+            for (int j = 0; j < 2; j++) q = whole_move(q, tp + P_MV1_TO + j * (P_MV2_TO - P_MV1_TO));
             if (q > 4 * 256) q = 4 * 256;
         } else {
             m->pos[k] = rev ? end - 1 : m->ls[k];
             if (L / user > longest) longest = L / user;
         }
-        float vol = tp[P_VOLUME] * clampf(t->xy, 0.f, 1.f);   /* as heard, X/Y mix included */
-        double a = (clampf(tp[P_PAN], -1.f, 1.f) + 1.0) * M_PI / 4;
-        m->gl[k] = vol * (float)fmin(1.0, M_SQRT2 * cos(a));
-        m->gr[k] = vol * (float)fmin(1.0, M_SQRT2 * sin(a));
+        m->xy[k] = clampf(t->xy, 0.f, 1.f);   /* as heard, X/Y mix included */
+        pan_gains(tp, tp[P_VOLUME] * m->xy[k], &m->gl[k], &m->gr[k]);
         m->mute[k] = tp[P_MUTE] > 0.5f;
         m->send[k] = clampf(tp[P_FX_SEND], 0.f, 1.f);
         m->vsend[k] = clampf(tp[P_VERB_SEND], 0.f, 1.f);
@@ -2257,6 +2425,7 @@ int eng_mix_begin(Engine *e, Mixdown *m, int max_frames)
         long eq = lround(eqf);
         if (mtp[P_SC_TRIG] >= 0.5f && eq >= 1 && fabs(eqf - eq) < 1e-6) q = q / gcdl(q, eq) * eq;
     }
+    if (q) { q = whole_move(q, m->p + P_FMV_TO); if (q > 4 * 256) q = 4 * 256; }
     double frames = q ? q / 4.0 * cyc : longest;
     if (frames > max_frames) frames = max_frames;
     if (frames < 1 || fx_init(&m->fx)) { m->frames = 0; return 0; }
@@ -2276,7 +2445,9 @@ int eng_mix_begin(Engine *e, Mixdown *m, int max_frames)
         int n = m->frames - done < BLK ? m->frames - done : BLK;
         eng_mix_render(e, m, blk, NULL, n);
     }
-    memcpy(m->pos, save, sizeof save);
+    /* where a move has pulled the tape to, going round for ever: from nothing it had got to wob, less what
+     * it would have been drawn back by from there. The file starts where it ends */
+    for (int k = 0; k < CD_TRACKS; k++) m->pos[k] = save[k] + (m->wob[k] /= 1.0 - pow(WOB_KEEP, m->frames));
     m->done = 0;
     return m->frames;
 }
@@ -2287,46 +2458,92 @@ void eng_mix_render(Engine *e, Mixdown *m, float *mix, float *stems[CD_TRACKS], 
     for (int done = 0; done < n; done += BLK) {
         int b = n - done < BLK ? n - done : BLK;
         float *mx = mix + 2 * done;
+        /* the moves, as moves_step's, from bar 1 */
+        double at = m->done + done, bars = at / (m->cyc > 0 ? m->cyc : 2.0 * CD_SR);
+        mv_step(&m->fmv, m->p + P_FMV_TO, 2 * CD_TRACKS + 1, bars, at / CD_SR, 0.f, b);
+        m->msc.s.hold = (int)m->p[P_FMV_TO] == FMV_SCATTER;
+        float fpm[P_COUNT];
+        const float *fp = fx_moved(m->p, fpm, &m->fmv, m->cyc);
         for (int i = 0; i < 2 * b; i++) { mx[i] = 0; snd[i] = 0; vb[i] = 0; }
         for (int k = 0; k < CD_TRACKS; k++) {
             float *sk = stems && stems[k] ? stems[k] + 2 * done : NULL;
             if (sk) memset(sk, 0, sizeof(float) * 2 * b);
             if (!m->on[k]) continue;
             const Track *t = &e->trk[k];
+            const float *tp = m->tp[k];
+            double pp = m->pos[k], wv = 1.0, vr = m->vr[k];
+            float gl = m->gl[k], gr = m->gr[k], sd = m->send[k], vs = m->vsend[k], mt[P_TRACK_N];
+            if (mv_on(tp)) {
+                for (int j = 0; j < 2; j++)
+                    mv_step(&m->mv[k][j], tp + P_MV1_TO + j * (P_MV2_TO - P_MV1_TO), (unsigned)(2 * k + j + 1), bars, at / CD_SR, 0.f, b);
+                memcpy(mt, tp, sizeof mt);
+                wv = mv_track(mt, m->mv[k]);
+                if (m->str[k]) vr *= wv, wv = 1.0;
+                pan_gains(mt, mt[P_VOLUME] * m->xy[k], &gl, &gr);
+                sd = mt[P_FX_SEND]; vs = mt[P_VERB_SEND];
+                eq_prep(&m->eq[k], mt);
+                m->sc[k].hold = mv_has(tp, MV_AMOUNT);
+                if (mv_has(tp, MV_WINDOW)) {
+                    if (m->turn[k]) {
+                        LoopWin was = { m->ls[k], m->le[k], m->xf[k] };
+                        m->win[k] = mv_window(tp, m->mv[k]);
+                        mv_put_window(mt, m->win[k]);
+                        loop_region(t->len, mt, &m->ls[k], &m->le[k], &m->xf[k]);
+                        int l0 = m->ls[k], L0 = m->le[k] - m->xf[k] - l0;
+                        double to = wrap(pp, l0, L0);
+                        if (win_cut(&was, l0, m->le[k], m->xf[k], pp)) { m->xwin[k] = was; m->xpos[k] = pp; m->xleft[k] = CD_FADE; }   /* as live: over to it */
+                        pp = to;
+                    }
+                }
+                m->turn[k] = 0;
+                tp = mt;
+            }
             int ls = m->ls[k], le = m->le[k], xf = m->xf[k], L = le - xf - ls;
-            double pp = m->pos[k];
-            float sd = m->send[k], vs = m->vsend[k];
-            int scat = m->tp[k][P_SC_MODE] >= 0.5f;
+            int scat = tp[P_SC_MODE] >= 0.5f;
             double scbar = t->synced && t->cyc_rec > 0 ? t->cyc_rec : 0;
             int beats = (int)m->p[P_BEATS];
             for (int i = 0; i < b; i++) {
                 float l, r;
                 pp = wrap(pp, ls, L);
-                if (scat) sc_read(&m->sc[k], m->tp[k], k, t->buf, ls, le, xf, pp, m->speed[k], scbar, beats,
-                                  m->str[k] ? &m->st[k] : NULL, m->vr[k], &l, &r);
-                else if (m->str[k]) st_read(&m->st[k], t->buf, ls, le, xf, pp, m->speed[k], m->vr[k], &l, &r);
-                else loop_at(t->buf, ls, le, xf, pp, &l, &r);
-                pp += m->speed[k];
+                double spd = m->speed[k] + wobble(&m->wob[k], wv, m->speed[k]);
+                if (scat) sc_read(&m->sc[k], tp, k, t->buf, ls, le, xf, pp, spd, scbar, beats,
+                                  m->str[k] ? &m->st[k] : NULL, vr, &l, &r);
+                else if (m->str[k]) st_read(&m->st[k], t->buf, ls, le, xf, pp, m->speed[k], vr, &l, &r);
+                else {
+                    loop_at(t->buf, ls, le, xf, pp, &l, &r);
+                    if (m->xleft[k] > 0) {
+                        float ol, orr, wo = (float)m->xleft[k] / CD_FADE;
+                        const LoopWin *x = &m->xwin[k];
+                        loop_at(t->buf, x->ls, x->le, x->xf, wrap(m->xpos[k], x->ls, x->le - x->xf - x->ls), &ol, &orr);
+                        l = l * (1 - wo) + ol * wo; r = r * (1 - wo) + orr * wo;
+                        m->xpos[k] += spd; m->xleft[k]--;
+                    }
+                }
+                pp += spd;
+                if (pp < ls || pp >= ls + L) m->turn[k] = 1;
+                m->gl[k] += (gl - m->gl[k]) * 0.004f; m->gr[k] += (gr - m->gr[k]) * 0.004f;
+                m->send[k] += (sd - m->send[k]) * 0.004f; m->vsend[k] += (vs - m->vsend[k]) * 0.004f;
                 eq_run(&m->eq[k], &l, &r);
                 l = warm_clip(l * m->gl[k], &m->dc[k][0]); r = warm_clip(r * m->gr[k], &m->dc[k][1]);
                 if (sk) { sk[2 * i] = l; sk[2 * i + 1] = r; }
                 if (!m->mute[k]) {
-                    mx[2 * i] += l * (1 - sd); mx[2 * i + 1] += r * (1 - sd);
-                    snd[2 * i] += l * sd; snd[2 * i + 1] += r * sd;
-                    vb[2 * i] += l * vs; vb[2 * i + 1] += r * vs;
+                    float s = m->send[k], v = m->vsend[k];
+                    mx[2 * i] += l * (1 - s); mx[2 * i + 1] += r * (1 - s);
+                    snd[2 * i] += l * s; snd[2 * i + 1] += r * s;
+                    vb[2 * i] += l * v; vb[2 * i + 1] += r * v;
                 }
             }
             m->pos[k] = wrap(pp, ls, L);
         }
-        fx_block(&m->fx, m->p, m->cyc, snd, b);
-        verb_process(&m->verb, m->p, vb, b);
+        fx_block(&m->fx, fp, m->cyc, snd, b);
+        verb_process(&m->verb, fp, vb, b);
         for (int i = 0; i < 2 * b; i++) mx[i] += snd[i] + vb[i];
         if (m->msc.ring) {
             /* the master scatter from bar 1; the bar before bar 1 is the
              * end of the first pass, as it would be going round */
             double ph[BLK]; uint8_t run[BLK];
             for (int i = 0; i < b; i++) { ph[i] = (m->done + done + i) / m->cyc; run[i] = 1; }
-            msc_block(&m->msc, m->p, (int)m->p[P_BEATS], mx, ph, run, m->cyc, m->msc_f, 0, b);
+            msc_block(&m->msc, fp, (int)m->p[P_BEATS], mx, ph, run, m->cyc, m->msc_f, 0, b);
             m->msc_f += (uint64_t)b;
         }
         glue_block(&m->glue, m->p, mx, b);

@@ -94,7 +94,7 @@ class Manual:
         """the line for a column's settings that work as others do (names is emptied)"""
         if not names:
             return []
-        as_ = "as Scene 1" if page == "MIX" else "as on the first screen, for the whole mix"
+        as_ = "as Scene 1" if page == "MIX" else "as Move 1" if page == "TRACK" else "as on the first screen, for the whole mix"
         row = f'<tr><td colspan="3"><b>{html.escape(", ".join(names))}</b>: {as_}.</td></tr>'
         names.clear()
         return [row]

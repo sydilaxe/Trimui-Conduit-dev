@@ -5,6 +5,7 @@
  */
 #include <SDL2/SDL.h>
 #include "dsp.h"
+#include "motion.h"
 #include "wav.h"
 #include "session.h"
 #include "clockmidi.h"
@@ -39,7 +40,7 @@
 #define SH 768
 /* the version: the default for plain builds; releases are built with VERSION=<tag> (see the Makefile) */
 #ifndef CONDUIT_VERSION
-#define CONDUIT_VERSION "1.6.1"
+#define CONDUIT_VERSION "1.7"
 #endif
 #define MAX_SECONDS 120
 #define MAX_DEVS 32
@@ -100,6 +101,13 @@ static const char *const L_TEMPO[] = { "First loop sets the bar", "Set tempo" };
 static const char *const L_CLICK[] = { "Off", "While recording", "Always" };
 static const char *const L_COUNT[] = { "Off", "1 bar", "2 bars" };
 static const char *const L_WHEN[] = { "On the next bar", "At once" };
+static const char *const L_GLIDE[] = { "Off (all at once)", "Over 1/2 bar", "Over 1 bar", "Over 2 bars", "Over 4 bars", "Over 8 bars", "Over 16 bars" };
+static const char *const L_MVTO[MV_TARGETS] = { "Nothing", "Volume", "Pan", "Pitch", "Window", "Track filter", "Resonance", "EQ low", "EQ mid", "EQ high",
+                                                "FX send", "Reverb send", "Scatter amount", "Scatter gate" };
+static const char *const L_FMVTO[FMV_TARGETS] = { "Nothing", "Cutoff", "Resonance", "Downsample", "Delay time", "Delay feedback", "Delay mix", "Reverb level", "Master scatter" };
+static const char *const L_MVSHAPE[MV_SHAPES] = { "Sine", "Triangle", "Rise", "Fall", "Square", "Random", "Drift", "Pattern", "Follow the input" };
+static const char *const L_MVRATE[MV_RATES] = { "16 bars", "8 bars", "4 bars", "2 bars", "1 bar", "1/2 bar", "1/4 bar", "1/8 bar", "1/16 bar",
+                                                "0.02 Hz", "0.05 Hz", "0.1 Hz", "0.2 Hz", "0.5 Hz", "1 Hz", "2 Hz", "4 Hz", "8 Hz" };
 static const char *const L_CAPB[] = { "1 bar", "2 bars", "4 bars", "8 bars" };
 static const char *const L_STRETCH[] = { "Tape (pitch and speed together)", "Time-stretch (stays in time)" };
 static const char *const L_AUTOSAVE[] = { "Off", "On (LAST in FILES)", "On, reopened at the next start" };
@@ -149,6 +157,19 @@ static const ParamDesc PD[P_COUNT] = {
     [P_CLICK_LVL]  = { "Click level", 0, 1, 0.05f, 0.25f, K_PCT, 0 },
     [P_COUNT_IN]   = { "Count-in", 0, 2, 1, 1, K_ENUM, L_COUNT },
     [P_SCENE_WHEN] = { "Scenes change", 0, 1, 1, 1, K_ENUM, L_WHEN },
+    [P_SCENE_GLIDE] = { "Scenes glide", 0, 6, 1, 1, K_ENUM, L_GLIDE },
+    [P_MV1_TO]     = { "Move 1", 0, MV_TARGETS - 1, 1, 1, K_ENUM, L_MVTO },
+    [P_MV1_SHAPE]  = { "Move 1 shape", 0, MV_SHAPES - 1, 1, 1, K_ENUM, L_MVSHAPE },
+    [P_MV1_RATE]   = { "Move 1 rate", 0, MV_RATES - 1, 1, 1, K_ENUM, L_MVRATE },
+    [P_MV1_DEPTH]  = { "Move 1 depth", -1, 1, 0.05f, 0.25f, K_PCT, 0 },
+    [P_MV2_TO]     = { "Move 2", 0, MV_TARGETS - 1, 1, 1, K_ENUM, L_MVTO },
+    [P_MV2_SHAPE]  = { "Move 2 shape", 0, MV_SHAPES - 1, 1, 1, K_ENUM, L_MVSHAPE },
+    [P_MV2_RATE]   = { "Move 2 rate", 0, MV_RATES - 1, 1, 1, K_ENUM, L_MVRATE },
+    [P_MV2_DEPTH]  = { "Move 2 depth", -1, 1, 0.05f, 0.25f, K_PCT, 0 },
+    [P_FMV_TO]     = { "Effects move", 0, FMV_TARGETS - 1, 1, 1, K_ENUM, L_FMVTO },
+    [P_FMV_SHAPE]  = { "Effects move shape", 0, MV_SHAPES - 1, 1, 1, K_ENUM, L_MVSHAPE },
+    [P_FMV_RATE]   = { "Effects move rate", 0, MV_RATES - 1, 1, 1, K_ENUM, L_MVRATE },
+    [P_FMV_DEPTH]  = { "Effects move depth", -1, 1, 0.05f, 0.25f, K_PCT, 0 },
     [P_CAP_BARS]   = { "Capture takes", 0, 3, 1, 1, K_ENUM, L_CAPB },
     [P_AUTOSAVE]   = { "Autosave", 0, 2, 1, 1, K_ENUM, L_AUTOSAVE },
     [P_MASTER]     = { "Master volume", 0, 1.5f, 0.05f, 0.25f, K_PCT, 0 },
@@ -251,7 +272,10 @@ static const char *const PKEY[P_COUNT] = {
     [P_STRETCH] = "stretch", [P_EQ_LOW] = "eq_low", [P_EQ_MID] = "eq_mid", [P_EQ_HIGH] = "eq_high",
     [P_TFILT] = "track_filter", [P_TRES] = "track_filter_reso", [P_GLUE] = "glue", [P_GLUE_ATT] = "glue_attack_ms",
     [P_GLUE_REL] = "glue_release_ms", [P_TEMPO_ON] = "tempo_set", [P_TEMPO] = "tempo_bpm", [P_CLICK] = "metronome",
-    [P_CLICK_LVL] = "metronome_level", [P_COUNT_IN] = "count_in", [P_SCENE_WHEN] = "scene_change",
+    [P_CLICK_LVL] = "metronome_level", [P_COUNT_IN] = "count_in", [P_SCENE_WHEN] = "scene_change", [P_SCENE_GLIDE] = "scene_glide",
+    [P_MV1_TO] = "move1", [P_MV1_SHAPE] = "move1_shape", [P_MV1_RATE] = "move1_rate", [P_MV1_DEPTH] = "move1_depth",
+    [P_MV2_TO] = "move2", [P_MV2_SHAPE] = "move2_shape", [P_MV2_RATE] = "move2_rate", [P_MV2_DEPTH] = "move2_depth",
+    [P_FMV_TO] = "fx_move", [P_FMV_SHAPE] = "fx_move_shape", [P_FMV_RATE] = "fx_move_rate", [P_FMV_DEPTH] = "fx_move_depth",
     [P_CAP_BARS] = "capture_bars", [P_AUTOSAVE] = "autosave",
     [P_MC] = "multichannel", [P_MC_OUT] = "mc_outputs", [P_MC_IN] = "mc_track_inputs",
     [P_TRK_IN1] = "t1_input", [P_TRK_IN2] = "t2_input", [P_TRK_IN3] = "t3_input", [P_TRK_IN4] = "t4_input",
@@ -270,19 +294,20 @@ static const char *const PAGE_NAME[PG_N] = { "TRACK", "SEQ", "EFFECTS", "MIX", "
 #define GCOL(t) (-200 - (t))
 #define GPAIR (-150)   /* the next two share a row */
 #define GBREAK (-151)  /* a page too full for big controls: the columns from here on a second screen of it (UP / DOWN go on to it) */
-enum { GT_WINDOW, GT_PITCH, GT_LEVEL, GT_SENDS, GT_TSC_PAT, GT_TSC_SHAPE, GT_MSC_PAT, GT_MSC_SHAPE,
+enum { GT_WINDOW, GT_PITCH, GT_LEVEL, GT_TSC_PAT, GT_TSC_SHAPE, GT_MSC_PAT, GT_MSC_SHAPE,
        GT_TONE, GT_DLY, GT_DLY2, GT_VERB, GT_VERB2,
-       GT_CLOCK, GT_MIDI, GT_MIDI_OUT, GT_INPUT, GT_LIVE, GT_DEVS, GT_MULTI, GT_EQ, GT_SCENES, GT_GLUE, GT_KEEP, GT_TEMPO, GT_MSC_FB, GT_OUT, GT_N };
-static const char *const GRID_TITLE[GT_N] = { "LOOP", "PITCH  DECAY", "LEVEL", "SENDS", "TRACK %d PATTERN",
+       GT_CLOCK, GT_MIDI, GT_MIDI_OUT, GT_INPUT, GT_LIVE, GT_DEVS, GT_MULTI, GT_EQ, GT_SCENES, GT_GLUE, GT_KEEP, GT_TEMPO, GT_MSC_FB, GT_OUT, GT_MV1, GT_MV2, GT_FMV, GT_N };
+static const char *const GRID_TITLE[GT_N] = { "LOOP", "PITCH  DECAY", "LEVEL  SENDS", "TRACK %d PATTERN",
     "TRACK %d SHAPE", "MIX PATTERN", "MIX SHAPE", "DRIVE  CRUSH  FILTER", "DELAY", "DELAY COLOUR", "REVERB", "REVERB TONE",
     "BAR", "MIDI CLOCK IN", "MIDI CLOCK OUT", "INPUT", "LIVE FX  TAKES", "DEVICES", "ROUTING",
-    "EQ  FILTER", "SCENES", "GLUE  (THE MIX)", "CAPTURE  SESSION", "TEMPO  CLICK", "MIX FEEDBACK", "OUTPUT" };
-static const int GRID[PG_N][48] = {
+    "EQ  FILTER", "SCENES", "GLUE  (THE MIX)", "CAPTURE  SESSION", "TEMPO  CLICK", "MIX FEEDBACK", "OUTPUT", "MOVE 1", "MOVE 2", "EFFECTS MOVE" };
+static const int GRID[PG_N][64] = {
     [PG_TRACK] = { GCOL(GT_WINDOW), GPAIR, P_LOOP_START, P_LOOP_END, GPAIR, P_SYNC, P_REVERSE,
                    GCOL(GT_PITCH), GPAIR, P_PITCH, P_FINE, GPAIR, P_DECAY, P_DECAY_MODE, P_STRETCH,
-                   GCOL(GT_LEVEL), GPAIR, P_VOLUME, P_PAN, P_MUTE, GBREAK,
+                   GCOL(GT_LEVEL), GPAIR, P_VOLUME, P_PAN, GPAIR, P_FX_SEND, P_VERB_SEND, P_MUTE, GBREAK,
                    GCOL(GT_EQ), GPAIR, P_EQ_LOW, P_EQ_MID, GPAIR, P_EQ_HIGH, P_TFILT, P_TRES,
-                   GCOL(GT_SENDS), P_FX_SEND, P_VERB_SEND, ROW_END },
+                   GCOL(GT_MV1), P_MV1_TO, GPAIR, P_MV1_SHAPE, P_MV1_RATE, P_MV1_DEPTH,
+                   GCOL(GT_MV2), P_MV2_TO, GPAIR, P_MV2_SHAPE, P_MV2_RATE, P_MV2_DEPTH, ROW_END },
     [PG_SEQ] = { GCOL(GT_TSC_PAT), GPAIR, P_SC_MODE, P_SC_DIV, GPAIR, P_SC_TRIG, P_SC_ROT, GPAIR, P_SC_HITS, P_SC_STEPS,
                  GCOL(GT_TSC_SHAPE), GPAIR, P_SC_AMOUNT, P_SC_GATE, GPAIR, P_SC_ATTACK, P_SC_BARS, GPAIR, P_SC_EVOLVE, P_SC_VAR, GBREAK,
                  GCOL(GT_MSC_PAT), GPAIR, P_MSC_MODE, P_MSC_DIV, GPAIR, P_MSC_TRIG, P_MSC_ROT, GPAIR, P_MSC_HITS, P_MSC_STEPS,
@@ -292,10 +317,11 @@ static const int GRID[PG_N][48] = {
                 GCOL(GT_DLY), GPAIR, P_DLY_MIX, P_DLY_FB, P_DLY_SYNC, GPAIR, P_DLY_TIME, P_PINGPONG,
                 GCOL(GT_DLY2), GPAIR, P_DLY_TONE, P_DLY_LOWCUT, GPAIR, P_DLY_WOW, P_DLY_WOW_RATE, P_DLY_DRIVE, GBREAK,
                 GCOL(GT_VERB), P_VERB_TYPE, GPAIR, P_VERB_LEVEL, P_VERB_TIME, GPAIR, P_VERB_PRE, P_VERB_SIZE,
-                GCOL(GT_VERB2), GPAIR, P_VERB_DAMP, P_VERB_DIFF, GPAIR, P_VERB_WIDTH, P_VERB_LOWCUT, P_VERB_HICUT, ROW_END },
+                GCOL(GT_VERB2), GPAIR, P_VERB_DAMP, P_VERB_DIFF, GPAIR, P_VERB_WIDTH, P_VERB_LOWCUT, P_VERB_HICUT,
+                GCOL(GT_FMV), P_FMV_TO, GPAIR, P_FMV_SHAPE, P_FMV_RATE, P_FMV_DEPTH, ROW_END },
     [PG_MIX] = { GCOL(GT_SCENES), ROW_SCENE1, ROW_SCENE1 - 1, ROW_SCENE1 - 2, ROW_SCENE4,
                  GCOL(GT_GLUE), P_GLUE, GPAIR, P_GLUE_ATT, P_GLUE_REL,
-                 GCOL(GT_KEEP), P_SCENE_WHEN, P_CAP_BARS, P_AUTOSAVE, ROW_END },
+                 GCOL(GT_KEEP), GPAIR, P_SCENE_WHEN, P_SCENE_GLIDE, P_CAP_BARS, P_AUTOSAVE, ROW_END },
     [PG_SYNC] = { GCOL(GT_CLOCK), GPAIR, P_BEATS, P_REC_WAIT, P_CLOCK_OFS, ROW_TEMPO,
                   GCOL(GT_TEMPO), GPAIR, P_TEMPO_ON, P_TEMPO, GPAIR, P_CLICK, P_CLICK_LVL, P_COUNT_IN, GBREAK,
                   GCOL(GT_MIDI), P_CLOCK, GPAIR, P_CLOCK_START, P_IN_DIV, ROW_MIDI_DEV,
@@ -306,7 +332,7 @@ static const int GRID[PG_N][48] = {
                 GCOL(GT_DEVS), ROW_IN_DEV, ROW_OUT_DEV, GPAIR, ROW_BUFFER, ROW_LATENCY,
                 GCOL(GT_MULTI), ROW_ROUTING, ROW_FOLDER, ROW_DIAG, ROW_END },
 };
-static int PAGE_ROWS[PG_N][40];
+static int PAGE_ROWS[PG_N][64];
 static int grid_page(int pg) { return GRID[pg][0] <= GCOL(0); }
 static void page_rows_init(void)
 {
@@ -569,7 +595,7 @@ static const int PERSIST[] = { P_MASTER, P_MONITOR, P_IN_GAIN, P_IN_CHAN, P_OUT_
                                P_MSC_DIV, P_MSC_AMOUNT, P_MSC_GATE, P_MSC_BARS, P_MSC_TRIG, P_MSC_HITS, P_MSC_STEPS, P_MSC_ROT,
                                P_MSC_EVOLVE, P_MSC_ATTACK, P_MSC_FB,
                                P_GLUE, P_GLUE_ATT, P_GLUE_REL, P_TEMPO_ON, P_TEMPO, P_CLICK, P_CLICK_LVL, P_COUNT_IN,
-                               P_SCENE_WHEN, P_CAP_BARS, P_AUTOSAVE };
+                               P_SCENE_WHEN, P_SCENE_GLIDE, P_CAP_BARS, P_AUTOSAVE };
 /* the old multichannel settings: read from conduit.cfg (no longer written), into routing.txt once (route_load) */
 static const int LEGACY[] = { P_MC, P_MC_OUT, P_MC_IN, P_TRK_IN1, P_TRK_IN2, P_TRK_IN3, P_TRK_IN4 };
 static int legacy_seen;
@@ -1370,7 +1396,11 @@ static void do_tap(void)
 static void scene_recall(int i)
 {
     if (!eng_scene_recall(&G.eng, i)) toast(1, "Scene %d is empty (MIX page: X keeps the mix there)", i + 1);
-    else toast(0, "Scene %d%s", i + 1, G.eng.p[P_SCENE_WHEN] < 0.5f && G.eng.tr.running ? " on the next bar" : "");
+    else {
+        char over[40] = ""; int g = (int)G.eng.p[P_SCENE_GLIDE];
+        if (g) snprintf(over, sizeof over, ", o%s", L_GLIDE[g] + 1);
+        toast(0, "Scene %d%s%s", i + 1, G.eng.p[P_SCENE_WHEN] < 0.5f && G.eng.tr.running ? " on the next bar" : "", over);
+    }
 }
 
 static void scene_store(int i)
@@ -2725,7 +2755,13 @@ static void value_str(int id, char *o, size_t sz)
     float stp[P_TRACK_N]; int sid = sc_view(id, stp);
     const ParamDesc *d = &PD[id]; float v = *pp(id);
     switch (d->kind) {
-    case K_ENUM: snprintf(o, sz, "%s", d->labels[(int)v]); break;
+    case K_ENUM:
+        /* following the input, a rate is how long it takes to let go */
+        if ((id == P_MV1_RATE || id == P_MV2_RATE || id == P_FMV_RATE) && (int)*pp(id - 1) == MV_FOLLOW) {
+            float s = mv_release((int)v);
+            if (s < 1) snprintf(o, sz, "%.0f ms", s * 1000); else snprintf(o, sz, "%.1f s", s);
+        } else snprintf(o, sz, "%s", d->labels[(int)v]);
+        break;
     case K_PCT:
         if ((id == P_VERB_SIZE || id == P_VERB_DAMP || id == P_VERB_DIFF) && G.eng.p[P_VERB_TYPE] < 1.5f)
             snprintf(o, sz, "(fixed on the exact Bloom)");
@@ -2738,7 +2774,7 @@ static void value_str(int id, char *o, size_t sz)
         else if (id == P_GLUE && v < 0.005f) snprintf(o, sz, "Off");
         else if (id == P_GLUE) snprintf(o, sz, "%.0f%%  (holding %.1f dB now)", v * 100, G.eng.glue.gr);
         else if (id == P_VOLUME && v > 1.001f) snprintf(o, sz, "%.0f%%  (warm soft clip if it would distort)", v * 100);
-        else snprintf(o, sz, "%.0f%%", v * 100);
+        else snprintf(o, sz, d->min < 0 ? "%+.0f%%" : "%.0f%%", v * 100);
         break;
     case K_SEND:
         if (v < 0.005f) snprintf(o, sz, "Off  (dry, past the FX)");
@@ -2837,7 +2873,7 @@ static void draw_seq_lane(int k, int y)
     well(LANE_X, y, LANE_W, LANE_H, on ? C_PANEL2 : C_PANEL);
     int spb = sc_bar_steps(t->p, beats), n = spb, ls = 0, L = 0;
     if (t->len > 1 && t->rec_state != ST_REC) {
-        int le; eng_loop_range(&G.eng, k, &ls, &le);
+        int le; eng_play_range(&G.eng, k, &ls, &le);
         double bar = t->synced && t->cyc_rec > 0 ? t->cyc_rec : 0;
         L = le - ls;
         if (L > 0) n = sc_steps(t->p, L, bar, beats);
@@ -2986,7 +3022,7 @@ static void draw_lane(int k)
     int lit = sc != C_DIM;
     int ls, le; float frac = 0;
     if (t->rec_state == ST_REC) frac = 1;
-    else if (t->len > 1) { eng_loop_range(&G.eng, k, &ls, &le); if (le > ls && t->playing) frac = (float)(t->pos_i - ls) / (le - ls); }
+    else if (t->len > 1) { eng_play_range(&G.eng, k, &ls, &le); if (le > ls && t->playing) frac = (float)(t->pos_i - ls) / (le - ls); }
     frac = frac < 0 ? 0 : frac > 1 ? 1 : frac;
     /* the lanes fill the screen: the ring under the number, bigger */
     int rcx = 54, rcy = y + LANE_H / 2 + 6, rr = 24, lr = 9;
@@ -3006,7 +3042,7 @@ static void draw_lane(int k)
     int tl = t->len;   /* once: the audio thread may finish an erase meanwhile */
     if (tl > 1) {
         update_peaks(k);
-        int ls, le; eng_loop_range(&G.eng, k, &ls, &le);
+        int ls, le; eng_play_range(&G.eng, k, &ls, &le);
         int xs = LANE_X + (int)((long)ls * LANE_W / tl), xe = LANE_X + (int)((long)le * LANE_W / tl);
         Uint32 wc = t->rec_state == ST_REC ? C_REC : t->overdub ? C_DUB : t->p[P_MUTE] > 0.5f ? C_DIM : t->playing ? C_WAVE : C_WAVE_OFF;
         for (int c = 0; c < LANE_W; c++) {
@@ -3055,6 +3091,7 @@ static void draw_lane(int k)
             else if (t->p[P_FX_SEND] < 0.995f) snprintf(fx, sizeof fx, "fx %.0f%%  ", t->p[P_FX_SEND] * 100);
             if (t->p[P_VERB_SEND] > 0.005f) { size_t fl = strlen(fx); snprintf(fx + fl, sizeof fx - fl, "rev %.0f%%  ", t->p[P_VERB_SEND] * 100); }
             if (t->p[P_EQ_LOW] != 0 || t->p[P_EQ_MID] != 0 || t->p[P_EQ_HIGH] != 0 || t->p[P_TFILT] != 0) { size_t fl = strlen(fx); snprintf(fx + fl, sizeof fx - fl, "eq  "); }
+            if (mv_on(t->p)) { size_t fl = strlen(fx); snprintf(fx + fl, sizeof fx - fl, "moves  "); }
             if (G.xy_on) { size_t fl = strlen(fx); snprintf(fx + fl, sizeof fx - fl, "xy %.0f%%  ", t->xy * 100); }
             if (t->p[P_SC_MODE] >= 0.5f) {
                 static const char *const sn[SC_N] = { "", "shuffle", "stutter", "reverse", "euclid", "scatter", "grain" };
@@ -3120,7 +3157,8 @@ static void row_info(int id, char *v, size_t sz, int maxch)
     }
     else if (row_scene(id) >= 0) {
         int i = row_scene(id);
-        snprintf(v, sz, "%s", !e->scene[i].used ? "empty: X keeps the mix" : e->scene_req == i ? "on the next bar..."
+        if (e->glide.on && e->scene_cur == i && e->scene_req != i) snprintf(v, sz, "coming in: %.0f%%", e->glide.at * 100);
+        else snprintf(v, sz, "%s", !e->scene[i].used ? "empty: X keeps the mix" : e->scene_req == i ? "on the next bar..."
                  : e->scene_cur == i ? "last one in  (X, Y)" : "A brings it in");
     }
     else if (id == ROW_FOLDER) fit(v, sz, G.rec_dir, maxch);
@@ -3169,7 +3207,10 @@ static void grid_name(int id, char *o, size_t sz)
         { P_SC_VAR, "Var" }, { P_MSC_VAR, "Var" }, { P_MSC_FB, "Fdbk" },
         { P_EQ_LOW, "Low" }, { P_EQ_MID, "Mid" }, { P_EQ_HIGH, "High" }, { P_TFILT, "Filter" }, { P_TRES, "Reso" },
         { P_GLUE_ATT, "Attack" }, { P_GLUE_REL, "Release" }, { P_TEMPO_ON, "Bar" }, { P_TEMPO, "BPM" }, { P_CLICK, "Click" }, { P_CLICK_LVL, "Level" },
-        { P_SCENE_WHEN, "Scenes in" }, { P_CAP_BARS, "Capture bars" },
+        { P_SCENE_WHEN, "Scenes" }, { P_SCENE_GLIDE, "Glide" },
+        { P_MV1_TO, "Moves" }, { P_MV1_SHAPE, "Shape" }, { P_MV1_RATE, "Rate" }, { P_MV1_DEPTH, "Depth" },
+        { P_MV2_TO, "Moves" }, { P_MV2_SHAPE, "Shape" }, { P_MV2_RATE, "Rate" }, { P_MV2_DEPTH, "Depth" },
+        { P_FMV_TO, "Moves" }, { P_FMV_SHAPE, "Shape" }, { P_FMV_RATE, "Rate" }, { P_FMV_DEPTH, "Depth" }, { P_CAP_BARS, "Capture bars" },
         { P_BITS, "Bits" }, { P_DOWNS, "Down" }, { P_RESO, "Reso" }, { P_DLY_DRIVE, "Sat" }, { P_DLY_WOW_RATE, "Rate" },
         { P_VERB_PRE, "Pre" }, { P_VERB_DAMP, "Damp" }, { P_VERB_DIFF, "Diff" }, { P_VERB_LOWCUT, "Lo cut" },
         { P_VERB_HICUT, "Hi cut" }, { P_DLY_LOWCUT, "Lo cut" }, { P_DLY_FB, "Fdbk" },
@@ -3191,6 +3232,8 @@ static int grid_off(int id)
     if (sid >= 0 && sid != P_SC_MODE) return tp[P_SC_MODE] < 0.5f;
     if (id == P_MSC_FB || id == P_MSC_FREEZE) return G.eng.p[P_MSC_MODE] < 0.5f;
     if (id == P_TEMPO) return G.eng.p[P_TEMPO_ON] < 0.5f;
+    if ((id > P_MV1_TO && id <= P_MV1_DEPTH) || (id > P_MV2_TO && id <= P_MV2_DEPTH) || (id > P_FMV_TO && id <= P_FMV_DEPTH))
+        return *pp(id <= P_MV1_DEPTH ? P_MV1_TO : id <= P_MV2_DEPTH ? P_MV2_TO : P_FMV_TO) < 0.5f;
     if (id == P_TRES) return G.eng.trk[G.sel].p[P_TFILT] == 0;
     if (id == P_GLUE_ATT || id == P_GLUE_REL) return G.eng.p[P_GLUE] < 0.005f;
     if (id == P_CLOCK_START || id == P_IN_DIV) return G.eng.p[P_CLOCK] < 0.5f;     /* no clock followed */
@@ -3235,6 +3278,8 @@ static void grid_value(int id, char *o, size_t sz)
     if (id == P_TEMPO) { snprintf(o, sz, "%.1f", G.eng.p[P_TEMPO]); return; }
     if (id == P_VERB_TYPE) { snprintf(o, sz, "%s", verb[(int)G.eng.p[P_VERB_TYPE] & 3]); return; }
     if (id == P_DLY_TIME && G.eng.p[P_DLY_SYNC] > 0.5f) { snprintf(o, sz, "sync"); return; }
+    if (id == P_SCENE_GLIDE) { static const char *const c[] = { "Off", "1/2 bar", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars" }; snprintf(o, sz, "%s", c[(int)*pp(id)]); return; }
+    if ((id == P_MV1_SHAPE || id == P_MV2_SHAPE || id == P_FMV_SHAPE) && (int)*pp(id) == MV_FOLLOW) { snprintf(o, sz, "Follow"); return; }
     if (id == P_DLY_WOW_RATE) { snprintf(o, sz, "%.1fHz", *pp(id)); return; }
     if (id == P_SC_DIV || id == P_MSC_DIV) { snprintf(o, sz, "%s", L_SCDIV_SHORT[(int)*pp(id)]); return; }
     if (id == P_DLY_SYNC) { snprintf(o, sz, "%s", (int)*pp(id) ? L_DSYNC[(int)*pp(id)] : "Free"); char *b = strstr(o, " bar"); if (b) *b = 0; return; }
@@ -3422,8 +3467,14 @@ static void grid_cell(int x, int y, int w, int h, int id, int on)
     if (big > 54) big = 54;
     int kr = size == 2 ? big : size == 1 ? big * 9 / 10 : big * 3 / 4;
     float t = (val - d->min) / (d->max - d->min); t = t < 0 ? 0 : t > 1 ? 1 : t;
-    if (d->kind == K_ENUM) { n = (int)(d->max - d->min) + 1; if (n > 12) n = 0; t = n > 1 ? (float)(int)(val - d->min + 0.5f) / (n - 1) : 0; }
+    if (d->kind == K_ENUM) { n = (int)(d->max - d->min) + 1; if (n > 12) n = 0; }   /* (too many for dots) */
     knob(cx, cy, kr, t, d->min < 0 && d->max > 0, n, off, size > 0);
+    const MoveState *mv = id == P_MV1_DEPTH ? &trk(G.sel)->mv[0] : id == P_MV2_DEPTH ? &trk(G.sel)->mv[1] : id == P_FMV_DEPTH ? &G.eng.fmv : NULL;
+    if (mv && !off) {
+        /* where the move is now: a light going round outside the knob, from the middle */
+        float m = 0.5f + 0.5f * mv->out * val, a = KNOB_A0 + KNOB_SPAN * m, rr = kr * 1.42f + 3;
+        disc(cx + (int)lroundf(rr * cosf(a)), cy + (int)lroundf(rr * sinf(a)), 4.f, tex_disc, C_ACCENT, 255);
+    }
     if (seg) snprintf(v, sizeof v, "%s", seg[(int)(val + 0.5f) < nseg ? (int)(val + 0.5f) : 0]);
     else grid_value(id, v, sizeof v);
     tape_c(x, w, vy, vc, v);
@@ -4056,6 +4107,18 @@ static int selftest(const char *shot_dir)
         CHECK(e->scene_req == 0 || t2->p[P_VOLUME] == 1.f, "START + L1: scene 1 is to come");
         { Uint32 t0 = SDL_GetTicks(); while (e->scene_req >= 0 && SDL_GetTicks() - t0 < 4000) WAITMS(10); }
         CHECK(t2->p[P_VOLUME] == 1.f && e->scene_cur == 0, "... and in on the bar");
+        e->p[P_SCENE_GLIDE] = 1; COMBO(A_R1);
+        { Uint32 t0 = SDL_GetTicks(); while ((e->scene_req >= 0 || (e->glide.on && e->glide.at < 0.2f)) && SDL_GetTicks() - t0 < 4000) WAITMS(5); }
+        CHECK(e->scene_cur == 1 && t2->p[P_VOLUME] < 0.95f && t2->p[P_VOLUME] > 0.31f, "Scenes glide: scene 2 is on its way in");
+        { Uint32 t0 = SDL_GetTicks(); while (e->glide.on && SDL_GetTicks() - t0 < 4000) WAITMS(5); }
+        CHECK(t2->p[P_VOLUME] == 0.3f, "... and there"); e->p[P_SCENE_GLIDE] = 0; t2->p[P_VOLUME] = 1.f;
+        /* a move, set from the pop-up as it would be */
+        G.sel = 1; G.pop = 1; G.page = PG_TRACK; G.sel_row[PG_TRACK] = 0;
+        while (PAGE_ROWS[PG_TRACK][G.sel_row[PG_TRACK]] != P_MV1_TO) move_sel(1);
+        press(A_RIGHT); CHECK(t2->p[P_MV1_TO] == MV_VOLUME, "TRACK: move 1 on the volume"); t2->p[P_MV1_RATE] = MV_RATES - 3; t2->p[P_MV1_DEPTH] = 1;
+        { float lo = 9, hi = -9; for (int i = 0; i < 60; i++) { WAITMS(20); lo = fminf(lo, t2->gl); hi = fmaxf(hi, t2->gl); }
+          CHECK(hi - lo > 0.5f && t2->p[P_VOLUME] == 1.f, "... goes up and down, the setting left as it is"); }
+        t2->p[P_MV2_TO] = MV_WINDOW; t2->p[P_MV2_SHAPE] = MV_DRIFT; SHOT("shot_moves"); t2->p[P_MV1_TO] = t2->p[P_MV2_TO] = 0;
         e->p[P_GLUE] = 0.5f; trk(1)->p[P_EQ_LOW] = 6; trk(1)->p[P_TFILT] = -0.4f; trk(1)->p[P_STRETCH] = 1; trk(1)->p[P_PITCH] = 5;
         G.sel = 1; G.pop = 1; G.page = PG_MIX; G.sel_row[PG_MIX] = 1; WAITMS(300); SHOT("shot_mix");
         CHECK(e->out_peak > 0.01f, "glue, EQ, filter and time-stretch on: audible");

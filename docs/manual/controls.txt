@@ -23,6 +23,14 @@ Track filter: Turn left to take away treble (low-pass), right to take away bass 
 Filter resonance: Emphasis at the filter's edge. Greyed out while the filter is off.
 FX send: How much of the track goes through the effects (drive, crush, filter, delay). The rest stays dry.
 Reverb send: How much of the track goes to the reverb.
+Move 1: What Conduit moves for you: a setting of this track. The setting itself stays where you put it, and the move goes on around it. Volume only goes down from it. Window goes to another part of the take each time the loop comes round.
+Move 1 shape: How it moves. Rise and Fall are ramps, Random jumps, Drift wanders, Pattern repeats eight random steps. Follow the input goes with how loud you play.
+Move 1 rate: How long one round takes, in bars or free. With Follow the input: how quickly it lets go.
+Move 1 depth: How far it moves. Below 0% it goes the other way.
+Move 2: = Move 1
+Move 2 shape: = Move 1 shape
+Move 2 rate: = Move 1 rate
+Move 2 depth: = Move 1 depth
 
 ## SEQ
 Scatter: What happens to the picked steps. Shuffle: another slice of the loop. Stutter: repeats. Reverse: backwards. Chop: only the picked steps sound. Scatter: any of these, or silence. Grain: pieces from anywhere in the loop.
@@ -79,6 +87,10 @@ Diffusion: Lower is grainy and echoey, higher is smooth.
 Width: 0% is mono, 100% as the original, more is wider.
 Reverb low-cut: Takes bass out of what goes into the reverb.
 Reverb high-cut: Takes treble out of what goes into the reverb.
+Effects move: As a track's moves (TRACK, second screen), for one of the effects.
+Effects move shape: The same shapes.
+Effects move rate: The same rates.
+Effects move depth: How far it moves.
 
 ## MIX
 Scene 1: A kept mix: volumes, mutes, tone, sends, scatter and effects. A brings it in, X keeps the mix there, Y empties it.
@@ -89,6 +101,7 @@ Glue: Compresses all the loops together so they sit as one. More is stronger. Th
 Glue attack: How quickly it grabs a loud sound.
 Glue release: How quickly it lets go.
 Scenes change: Whether a scene comes in on the next bar or at once.
+Scenes glide: How long a scene takes to come in. Levels and tone slide over, switches change half way, and mutes fade. Off: all at once.
 Capture takes: How many bars START + A keeps.
 Autosave: Keeps what you're playing as you go. Reopened opens it again by itself when Conduit starts.
 

@@ -8,7 +8,7 @@ crush and delay, overdub layers, map every control to MIDI, and save the mix
 and each track as WAVs on the MicroSD card. Written in C on SDL2 only, and
 built for **MustardOS (muOS)**, without Python or extra libraries.
 
-**Latest release:** [v1.6.1](../../releases/tag/v1.6.1) · [all releases](../../releases)
+**Latest release:** [v1.7](../../releases/tag/v1.7) · [all releases](../../releases)
 
 **Manual:** [Conduit-manual.pdf](../../releases/latest/download/Conduit-manual.pdf), with every release: a quick
 start, a one-page button chart, each screen and setting, how-tos and what to try when something is wrong.
@@ -267,6 +267,30 @@ tracks are dry.
 the window while it plays jumps with a short crossfade, so scrubbing doesn't
 click; on a synced track the window keeps its place in the bar.
 
+### Moves
+
+A move changes a setting by itself while you play. Each track has two (**TRACK**, second screen) and the effects have
+one (**EFFECTS**, second screen). They are off until *Moves* names something:
+
+- **A track's:** volume, pan, pitch (up to a semitone either way), the loop window, the filter, its resonance, the EQ,
+  the two sends, scatter's amount and its gate.
+- **The effects':** cutoff, resonance, downsample, the delay's time, feedback and mix, the reverb's level, the master
+  scatter's amount.
+
+*Shape* is a sine, triangle, rise, fall or square, or Random (jumps), Drift (wanders), Pattern (eight random steps that
+repeat) or Follow the input (how loud you play). *Rate* is 16 bars to 1/16 of a bar, on the bar, or 0.02 to 8 Hz.
+*Depth* is how far, below 0% the other way up. A light round the Depth knob shows where the move is.
+
+- The setting stays where you put it: the move goes on around it. Volume only goes down from there.
+- **Window** goes on to its next place each time the loop comes round, so it never cuts a pass short. On a synced track
+  it keeps its place in the bar. It needs a window shorter than the take.
+- **Pitch** on a synced track that plays as tape pulls it a little ahead of the bar and behind it, as a worn tape does,
+  and always draws it back. With Time-stretch only the pitch moves.
+- To duck a loop under what you play: Volume, Follow the input, Depth below 0%.
+
+Moves are in saved mixes, tracks and resampling (which run until the moves come round, if there is room), but nothing is
+played into those, so Follow the input rests. They're kept with sessions and scenes, and have MIDI targets.
+
 ### Effects
 
 The screen is laid out like a row of raw-aluminium pedals: the four track
@@ -312,7 +336,9 @@ The live input isn't squeezed. The master's soft clipper after it still catches 
 The **MIX** page's four slots each hold the mix: every track's volume, pan, mute, sends, EQ, filter and scatter,
 the effects, the reverb, the glue and the master scatter. On a slot, **X** keeps the mix there, **A** brings it in
 and **Y** empties it. From the lanes, START + R2 keeps the mix in the next empty slot and START + L1 / R1 go through
-them. *Scenes in*: on the next *Bar*, or *Now*. The loops, pitch, windows and the master volume aren't touched.
+them. *Scenes*: on the next *Bar*, or *Now*. *Glide*: over 1/2 to 16 bars instead of all at once. Levels, tone and
+sends slide over, switches change half way, and a track that is muted in only one of the two fades. A control you change
+on the way stays where you put it. The loops, pitch, windows and the master volume aren't touched.
 Scenes are saved with the session; each has a MIDI target.
 
 ### Capture
@@ -907,6 +933,7 @@ src/main.c          UI, input (buttons, sticks, MIDI map), devices, save/load, s
 src/applog.c        the log (log.txt): timestamps, stderr, STAT / HW / INPUT, the monitor thread, crashes
 src/update.c        self-update: which release is Conduit's and which files are yours (the rest: brickio's appupdate, https)
 src/dsp.c           engine: input FIFO, four tracks, sync transport (MIDI clock, the USB link), overdub/undo, FX, mixdown
+src/motion.c        the moves: shapes, rates, and what they do to a copy of the settings
 src/session.c       sessions and the autosave (its own thread)
 src/route.c         routing (brickio's routing page): brickio's channels into the engine's lanes, the mix and tracks out
 src/clockmidi.c     USB MIDI and the clock on brickio: its messages to the UI, the clock in and out to and from the engine

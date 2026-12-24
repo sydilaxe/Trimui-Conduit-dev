@@ -314,7 +314,7 @@ static void test_session(void)
     char root[] = "/tmp/conduit_sess_XXXXXX", dir[200], p[600]; if (!mkdtemp(root)) { T(0, "session: a folder"); return; }
     snprintf(dir, sizeof dir, "%s/ONE", root);
     Engine *e = mk(5); e->p[P_TEMPO_ON] = 1; e->p[P_TEMPO] = 173.3f; load(e, 0, 48000, 220, 1.7f); load(e, 2, 30000, 330, 0.2f);
-    e->trk[0].p[P_PITCH] = 3; e->trk[2].p[P_SC_MODE] = 2; e->trk[2].p[P_EQ_LOW] = 4.5f; e->p[P_DRIVE] = 0.35f; eng_scene_store(e, 1); e->trk[0].p[P_VOLUME] = 0.123f; e->p[P_IN_GAIN] = 6;
+    e->trk[0].p[P_PITCH] = 3; e->trk[2].p[P_SC_MODE] = 2; e->trk[2].p[P_EQ_LOW] = 4.5f; e->p[P_DRIVE] = 0.35f; e->trk[2].p[P_MV1_TO] = 4; e->trk[2].p[P_MV2_DEPTH] = -0.7f; e->p[P_FMV_TO] = 3; eng_scene_store(e, 1); e->trk[0].p[P_VOLUME] = 0.123f; e->p[P_IN_GAIN] = 6;
     run(e, 9600, NULL); e->trk[2].p[P_SYNC] = 1;
     static SessSnap s; static SessLoad l; sess_snap(e, &s);
     T(sess_any(&s) && sess_steady(e) && !sess_write(e, &s, dir, NULL) && wavs(dir) == 2, "session: written, a WAV a take");
@@ -325,6 +325,10 @@ static void test_session(void)
     T(f->p[P_DRIVE] == 0.35f && f->p[P_TEMPO] == 173.3f && fabs(f->tr.cyc - e->tr.cyc) < 1e-9 && f->p[P_IN_GAIN] == 0, "session: the effects and the bar, not the input's gain");
     ok = 1; for (int k = 0; k < 4; k++) for (int i = 0; i < P_TRACK_N; i++) if (eng_scene_param(i)) ok &= f->scene[1].t[k][i] == e->scene[1].t[k][i];
     T(ok && f->scene[1].used && !f->scene[0].used && f->scene[1].g[P_DRIVE] == 0.35f, "session: the scenes");
+    T(f->trk[2].p[P_MV1_TO] == 4 && f->trk[2].p[P_MV2_DEPTH] == -0.7f && f->p[P_FMV_TO] == 3 && f->scene[1].t[2][P_MV1_TO] == 4 && f->scene[1].g[P_FMV_TO] == 3, "session: the moves");
+    /* one from before there were moves: none, whatever is on now */
+    { char cmd[900]; snprintf(cmd, sizeof cmd, "sed -i -E '/(^|_)k%d=/d' %s/session.txt", P_FMV_TO, dir); if (system(cmd)) {} }
+    T(!sess_read(f, dir, &l), "session: an old one"); sess_put(f, &l); T(f->p[P_FMV_TO] == 0 && f->scene[1].g[P_FMV_TO] == 0, "session: ... has no effects move"); eng_ui_tick(f);
     T(!eng_undo_count(f, 0) && !eng_undo_count(f, 1) && !f->trk[0].playing, "session: opens stopped, nothing to undo");
     eng_ui_tick(f);
     /* saved again over itself, then a save that fails: the one there stays */

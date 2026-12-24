@@ -6,7 +6,15 @@ MustardOS.
 Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, install it from
 **Applications → Archive Manager**, then open **Applications → Conduit**. Press MENU to quit.
 
-## Fixed in v1.6.1
+## New in v1.7
+
+- **Moves: loops that change by themselves.** Two for each track (TRACK, second screen) and one for the effects (EFFECTS,
+  second screen). Choose what moves (volume, pan, pitch, the loop window, filter, EQ, sends, scatter, or an effect), its
+  shape, its rate, on the bar or free, and its depth. The setting itself stays where you put it.
+- **Scenes can glide.** *Glide* on the MIX page brings a scene in over 1/2 to 16 bars instead of all at once.
+- **FX and reverb sends** are on TRACK's first screen now.
+
+**Fixed:**
 
 - **Shortened loops stay on the bar.** A synced loop with its window shortened (TRACK → Start / End, or the left stick)
   slipped 7.5 ms off the bar on every pass: a one-bar window was 90 ms off after twelve bars. Shortened windows in saved
