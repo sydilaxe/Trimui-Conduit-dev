@@ -6,6 +6,17 @@ MustardOS.
 Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, install it from
 **Applications → Archive Manager**, then open **Applications → Conduit**. Press MENU to quit.
 
+## New in v1.6
+
+- **BRICK AUDIO** on the audio pop-up: one Brick plays into another over USB. SEND plays this app into every Brick listening;
+  LISTEN makes the other Brick this one's input. It needs a powered hub, and hasn't been tried on two Bricks yet.
+- **IPAD USB** also has 4 and 8 channels each way (RECORD 4 CH / 8 CH, SAMPLE 4 CH / 8 CH). **ROUTING** decides which track uses which
+  channel: on MIX + TRACKS with RECORD 8 CH, the iPad gets the mix on 1-2 and the tracks on 3-6.
+- **MIDI**: an interface with several MIDI ports has all of them open, not just the first, and a new MIDI device is found at once.
+  Clock and notes are handled at real-time priority. Conduit now shares this code with the other sydilaxe apps.
+- The manual explains the audio pop-up's CLOCK, USB MIDI and IPAD USB rows.
+- The updater is now the one every sydilaxe app shares. It takes over from the update after this one.
+
 ## New in v1.5.1
 
 **A manual.** `Conduit-manual.pdf`, below: a quick start, a one-page button chart to print, every screen and setting
