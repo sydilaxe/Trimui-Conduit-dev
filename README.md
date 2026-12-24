@@ -865,7 +865,7 @@ make test-e2e     # the desktop build, run headless on SDL's disk audio driver,
                   #   with a FIFO standing in for a USB MIDI device
 make manual       # build/Conduit-manual.pdf (needs Chrome or Chromium, pdftotext, numpy and Pillow)
 make package      # build/Conduit-mustardos.muxapp
-make update-test  # the self-update end to end, against tools/fake_github.py (a local GitHub)
+make update-test  # the self-update end to end, against lib/brickio/tools/fake_github.py (a local GitHub)
 make version      # the version built (CONDUIT_VERSION in src/main.c, or VERSION=x.y.z)
 ```
 
@@ -885,15 +885,15 @@ on the website, or run the workflow by hand with a tag): the package and the
 manual are built as the tag's version and published with `.github/release-notes.md`. CI fails when
 the tag isn't the source's version, when the README's line differs from it, or when it is behind the newest tag.
 
-The updater (`src/update.c`, `src/net.c`, the same as Columbia Street's and Jaffedrone's)
-reaches GitHub over HTTPS with [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 3.6.7, which
+The updater (brickio's `appupdate` and `https`, the same in every app; `src/update.c` says which release and
+which files are yours) reaches GitHub over HTTPS with [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 3.6.7, which
 `make` downloads (pinned by its SHA-256) into `third_party/mbedtls/` (not committed), builds with
-`tools/mbedtls.mk` and links in statically. Mbed TLS is under Apache-2.0 (or GPL-2.0-or-later); the
+`lib/brickio/tools/mbedtls.mk` and links in statically. Mbed TLS is under Apache-2.0 (or GPL-2.0-or-later); the
 package carries its licence as `LICENSE-mbedtls.txt`. `Apps/Conduit/cacert.pem` is curl's extract of
 Mozilla's CA certificates (MPL-2.0), which the updater checks GitHub's certificate against.
 `build/conduit_update APP_DIR [--force]` (from `src/main_update.c`) checks for a newer release and
 installs it into `APP_DIR`, as the app does on **A**; point `CONDUIT_UPDATE_API` at
-`tools/fake_github.py` (`http://127.0.0.1:8766/latest.json`) to try one without the internet.
+`lib/brickio/tools/fake_github.py` (`http://127.0.0.1:8766/latest.json`) to try one without the internet.
 Releases must stay full releases marked Latest (the updater reads GitHub's latest release, which
 leaves pre-releases and drafts out), tagged `v<number>.<number>...`, higher each time.
 
@@ -905,24 +905,24 @@ Backspace=SELECT, Enter=START, Esc=MENU.
 ```
 src/main.c          UI, input (buttons, sticks, MIDI map), devices, save/load, self-test
 src/applog.c        the log (log.txt): timestamps, stderr, STAT / HW / INPUT, the monitor thread, crashes
-src/update.c, net.c self-update: GitHub's latest release, the download and unzip; HTTPS (Mbed TLS)
+src/update.c        self-update: which release is Conduit's and which files are yours (the rest: brickio's appupdate, https)
 src/dsp.c           engine: input FIFO, four tracks, sync transport (MIDI clock, the USB link), overdub/undo, FX, mixdown
 src/session.c       sessions and the autosave (its own thread)
 src/route.c         routing (brickio's routing page): brickio's channels into the engine's lanes, the mix and tracks out
-src/midi.c          USB MIDI in and clock out: raw ALSA devices, parser, reader thread; the USB link's leader side
+src/clockmidi.c     USB MIDI and the clock on brickio: its messages to the UI, the clock in and out to and from the engine
 src/verb.c          the reverb send: tone, pre-delay, the Bloom, width, level
 src/midiverb2.c     MidiVerb II programs 45 and 49, exact (from midiverb_emulator)
 src/bloom.c         the adjustable Bloom (the same design in floating point)
 src/wav.c           WAV writer (fsync) and reader (+ resampler)
 src/font_data.h     embedded DejaVu Sans Mono glyphs (make font: tools/genfont.py)
-lib/brickio/        the TrimUI apps' shared USB audio, from sydilaxe/Brickio-dev (BRICKIO_VERSION says which):
-                    its audio and the clock link between Bricks (link.c: the bottom port as a USB gadget, finding
-                    followers) are built; Conduit keeps its own MIDI
+lib/brickio/        the TrimUI apps' shared code, from sydilaxe/Brickio-dev (BRICKIO_VERSION says which):
+                    the USB audio, MIDI, the clock's wiring, the link between Bricks (its clock and its sound), the
+                    updater and the build's tools. Conduit's engine keeps its own musical clock
 Apps/Conduit/       the app folder: launch.sh, conduit_diag.sh, sysinfo.sh
 mustardos/          MustardOS: mux_launch.sh, wake_screen.sh, the list glyph
 third_party/        SDL2 headers for the cross build
 docs/manual/        the PDF manual's words and style
-tools/              mksdlstub.py (link stub), genfont.py, manual.py and manual_loops.py (the PDF manual)
+tools/              genfont.py, manual.py and manual_loops.py (the PDF manual)
 tests/              unit tests and the end-to-end script
 ```
 

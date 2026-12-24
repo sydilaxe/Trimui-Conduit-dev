@@ -1,11 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Unit tests for the Conduit engine and WAV I/O (built with ASan/UBSan). */
+#define _GNU_SOURCE
 #include "../src/dsp.h"
 #include "../src/wav.h"
-#include "../src/midi.h"
+#include "../src/clockmidi.h"
 #include "../lib/brickio/link.h"
+#include "../lib/brickio/linkpos.h"
 #include <fcntl.h>
+#include <glob.h>
+#include <stdarg.h>
 #include <sys/stat.h>
+#include <termios.h>
 #include <unistd.h>
 #include <math.h>
 #include <stdio.h>
@@ -753,56 +758,35 @@ static void test_link_sync(void)
         int ticks = 0, starts = 0, first_start = -1, k0 = 0;
         for (int ms = 0; ms <= 4000; ms++) {
             double pos = ms * 0.001 * 120 / 15.0;
-            int n = midi_clock_out(&co, pos, 1, 1, out, sizeof out);
+            int n = cm_clock_out(&co, pos, 1, 1, out, sizeof out);
             for (int i = 0; i < n; i++) {
                 if (out[i] == 0xFA) { starts++; if (first_start < 0) first_start = k0; }
                 ticks += out[i] == 0xF8;
                 k0++;
             }
         }
-        int n = midi_clock_out(&co, 32.0, 0, 1, out, sizeof out);
+        int n = cm_clock_out(&co, 32.0, 0, 1, out, sizeof out);
         int stops = n == 1 && out[0] == 0xFC;
         snprintf(msg, sizeof msg, "clock out: Start first, %d ticks in 4 s at 120 BPM (want 192), Stop", ticks);
         T(starts == 1 && first_start == 0 && ticks == 192 && stops, msg);
         memset(&co, 0, sizeof co);
-        n = midi_clock_out(&co, 5.3, 1, 1, out, sizeof out);
+        n = cm_clock_out(&co, 5.3, 1, 1, out, sizeof out);
         int spp = n == 3 && out[0] == 0xF2 && out[1] == 6 && out[2] == 0;
-        int early = midi_clock_out(&co, 5.9, 1, 1, out, sizeof out) == 0;
-        n = midi_clock_out(&co, 6.01, 1, 1, out, sizeof out);
+        int early = cm_clock_out(&co, 5.9, 1, 1, out, sizeof out) == 0;
+        n = cm_clock_out(&co, 6.01, 1, 1, out, sizeof out);
         int cont = n >= 1 && out[0] == 0xFB;
-        n = midi_clock_out(&co, 6.2, 1, 1, out, sizeof out);
+        n = cm_clock_out(&co, 6.2, 1, 1, out, sizeof out);
         T(spp && early && cont && n == 1 && out[0] == 0xF8, "clock out: started mid-bar, song position 6, Continue on the 16th, then ticks");
         /* START OUT off: the ticks alone, mid-bar too, and nothing when it stops */
         memset(&co, 0, sizeof co);
         int other = 0; ticks = 0;
         for (int ms = 0; ms <= 1000; ms++) {
-            n = midi_clock_out(&co, 5.3 + ms * 0.001 * 120 / 15.0, 1, 0, out, sizeof out);
+            n = cm_clock_out(&co, 5.3 + ms * 0.001 * 120 / 15.0, 1, 0, out, sizeof out);
             for (int i = 0; i < n; i++) { ticks += out[i] == 0xF8; other += out[i] != 0xF8; }
         }
-        n = midi_clock_out(&co, 40.0, 0, 0, out, sizeof out);
+        n = cm_clock_out(&co, 40.0, 0, 0, out, sizeof out);
         snprintf(msg, sizeof msg, "clock out without Start/Stop: %d ticks in 1 s (want 48), no Start, Continue, song position or Stop", ticks);
         T(ticks >= 47 && ticks <= 48 && !other && n == 0, msg);
-    }
-
-    /* the position message through the parser; a CC after it still parsed */
-    {
-        uint8_t b[20];
-        int n = midi_link_pos(b, sizeof b, 123.456, 174.321, 1);
-        b[n++] = 0xB0, b[n++] = 7, b[n++] = 99;
-        MidiParser ps = { 0 };
-        MidiMsg m;
-        int got = 0, cc = 0;
-        for (int i = 0; i < n; i++) {
-            if (midi_parse(&ps, b[i], &m) && m.type == MM_CC && m.num == 7 && m.val == 99) cc = 1;
-            if (ps.sx_done) {
-                ps.sx_done = 0;
-                uint64_t pp = 0; uint32_t bb = 0;
-                for (int k = 0; k < 5; k++) pp |= (uint64_t)ps.sx[3 + k] << (7 * k);
-                for (int k = 0; k < 3; k++) bb |= (uint32_t)ps.sx[8 + k] << (7 * k);
-                got = ps.sxn == 12 && fabs(pp / 65536.0 - 123.456) < 1e-4 && bb == 174321 && ps.sx[11] == 1;
-            }
-        }
-        T(n == 17 && got && cc, "link: the position message through the parser, and a CC after it");
     }
 
     /* the follower's USB descriptors, and the leader finding a linked Brick in a
@@ -838,69 +822,163 @@ static void test_link_sync(void)
     }
 }
 
-/* the reader has the port open (its names say so) within a few seconds, or has let it go */
+/* a stand-in for the TrimUI's sound cards: brickio's midi.c looks in /dev/snd and /proc/asound, which are this folder
+ * while it's set (the Makefile links glob, open and fopen through these) */
+static const char *fake_snd;
+int __real_glob(const char *pat, int flags, int (*err)(const char *, int), glob_t *g);
+int __real_open(const char *path, int flags, ...);
+FILE *__real_fopen(const char *path, const char *mode);
+static const char *moved(const char *path, char *buf, size_t n)
+{
+    static const char *const from[] = { "/dev/snd/", "/proc/asound/" };
+    for (int i = 0; i < 2 && fake_snd; i++)
+        if (!strncmp(path, from[i], strlen(from[i]))) { snprintf(buf, n, "%s/%s", fake_snd, path + strlen(from[i])); return buf; }
+    return path;
+}
+int __wrap_glob(const char *pat, int flags, int (*err)(const char *, int), glob_t *g)
+{
+    char b[300];
+    const char *p = moved(pat, b, sizeof b);
+    int rc = __real_glob(p, flags, err, g);
+    for (size_t i = 0; !rc && p != pat && i < g->gl_pathc; i++) {   /* the names as the TrimUI has them */
+        char dev[300];
+        snprintf(dev, sizeof dev, "/dev/snd%s", strrchr(g->gl_pathv[i], '/'));
+        free(g->gl_pathv[i]);
+        g->gl_pathv[i] = strdup(dev);
+    }
+    return rc;
+}
+int __wrap_open(const char *path, int flags, ...)
+{
+    char b[300];
+    va_list ap; va_start(ap, flags);
+    int mode = flags & O_CREAT ? va_arg(ap, int) : 0;
+    va_end(ap);
+    return __real_open(moved(path, b, sizeof b), flags, mode);
+}
+FILE *__wrap_fopen(const char *path, const char *mode) { char b[300]; return __real_fopen(moved(path, b, sizeof b), mode); }
+
+/* the reader has the ports open (their names say so) within a few seconds, or has let them go */
 static int port_is(const char *want)
 {
     char names[64] = "";
-    for (int i = 0; i < 300; i++, usleep(10000)) { midi_devices(names, sizeof names); if (!strcmp(names, want)) return 1; }
+    for (int i = 0; i < 300; i++, usleep(10000)) { cm_devices(names, sizeof names); if (!strcmp(names, want)) return 1; }
     return 0;
 }
 
-/* USB MIDI: OFF for one interface: its port let go and not opened again, and taken back when it's on */
-static void test_midi_ignore(void)
+/* the events the engine has been sent since the last call: how many of msg, and the last one */
+static int engine_got(Engine *e, uint8_t msg, ClockEv *last, uint32_t *from)
 {
-    char dir[] = "build/fakesnd-XXXXXX", p[2][100], ports[208], cmd[400];
-    if (!mkdtemp(dir)) { T(0, "USB MIDI off: a stand-in sound card"); return; }
+    int n = 0;
+    uint32_t w = __atomic_load_n(&e->ev_w, __ATOMIC_ACQUIRE);
+    for (; *from != w; ++*from) {
+        const ClockEv *ev = &e->evq[*from & (CD_EVQ - 1)];
+        if (ev->msg == msg) n++, *last = *ev;
+    }
+    return n;
+}
+
+/* the ports through brickio's reader: what the UI and the engine get of it, the clock sent, and USB MIDI: OFF for one
+ * interface (its port let go and not opened again, and taken back when it's on) */
+static void test_midi_ports(void)
+{
+    char dir[] = "build/fakesnd-XXXXXX", p[2][100], cmd[600];
+    if (!mkdtemp(dir)) { T(0, "MIDI: a stand-in sound card"); return; }
     /* two cards: one to leave alone, one not */
-    snprintf(cmd, sizeof cmd, "mkdir -p %s/card91 %s/card92 && echo 368e:0018 > %s/card91/usbid && echo 0582:012a > %s/card92/usbid",
-             dir, dir, dir, dir);
+    snprintf(cmd, sizeof cmd, "cd %s && mkdir card91 card92 && echo 368e:0018 > card91/usbid && echo 0582:012a > card92/usbid && "
+             "echo BLUEBOX > card91/id && echo KEYS > card92/id", dir);
     int fd[2] = { -1, -1 };
     int ok = system(cmd) == 0;
     for (int i = 0; i < 2; i++) {
         snprintf(p[i], sizeof p[i], "%s/midiC%dD0", dir, 91 + i);
         ok = ok && mkfifo(p[i], 0600) == 0 && (fd[i] = open(p[i], O_RDWR | O_NONBLOCK)) >= 0;
     }
-    snprintf(ports, sizeof ports, "%s:%s", p[0], p[1]);
-    setenv("CONDUIT_MIDI_DEV", ports, 1);
-    setenv("CONDUIT_ASOUND", dir, 1);
     setenv("CONDUIT_LINK", "0", 1);
-    static Engine e;   /* (only its clock events are touched, and none come) */
+    fake_snd = dir;
+    static Engine e;   /* (only its clock is touched) */
     midi_ignore("368E:0018", 1);   /* before the start, as audio.txt is read */
-    ok = ok && midi_start(&e) == 0;
-    T(ok && port_is("midiC92D0"), "USB MIDI off, as audio.txt has it: that interface isn't opened, the other is");
+    ok = ok && cm_start(&e) == 0;
+    T(ok && port_is("KEYS"), "USB MIDI off, as audio.txt has it: that interface isn't opened, the other is");
     midi_ignore("368e:0018", 0);
-    T(ok && port_is("midiC92D0, midiC91D0"), "USB MIDI on again: its port is opened");
-    MidiMsg m;
-    const uint8_t cc[] = { 0xB0, 7, 99 };
-    int got = 0;
-    ok = ok && write(fd[0], cc, 3) == 3;
-    for (int i = 0; i < 100 && !got; i++, usleep(10000)) got = midi_poll(&m) && m.type == MM_CC && m.num == 7 && m.val == 99;
-    T(got, "USB MIDI on again: a CC comes in");
-    midi_ignore("368e:0018", 1);
-    int gone = port_is("midiC92D0");
-    usleep(2300000);   /* past the next look for devices */
-    T(ok && gone && port_is("midiC92D0"), "USB MIDI off: its port is let go and stays so, the other is kept");
-    midi_stop();
-    midi_ignore("368e:0018", 0);
-    unsetenv("CONDUIT_MIDI_DEV"), unsetenv("CONDUIT_ASOUND"), unsetenv("CONDUIT_LINK");
-    for (int i = 0; i < 2; i++) if (fd[i] >= 0) close(fd[i]);
-}
+    T(ok && port_is("KEYS, BLUEBOX"), "USB MIDI on again: its port is opened");
 
-static void test_midi_parse(void)
-{
-    const uint8_t bytes[] = { 0x90, 60, 100, 62, 0, 0xB0, 7, 0xF8, 64, 0xE0, 0x00, 0x40,
-                              0xF0, 1, 2, 3, 0xF7, 0x80, 60, 0, 0xF2, 1, 2, 0xB1, 10, 127 };
-    MidiParser p; memset(&p, 0, sizeof p);
+    /* running status, a clock tick inside a message, a SysEx and a song position passed by, the link's position */
+    uint8_t bytes[64] = { 0x90, 60, 100, 62, 0, 0xB0, 7, 0xF8, 64, 0xE0, 0x00, 0x40,
+                          0xF0, 1, 2, 3, 0xF7, 0x80, 60, 5, 0xC0, 9, 0xF2, 1, 2, 0xFA, 0xFE, 0xB1, 10, 127 };
+    int len = 30;
+    len += linkpos_encode(bytes + len, (int)sizeof bytes - len, 123.456, 174.321, 1);
+    bytes[len++] = 0xB0, bytes[len++] = 8, bytes[len++] = 99;
+    uint32_t seen = e.ev_w;
+    double t0 = eng_clock();
+    ok = ok && write(fd[0], bytes, (size_t)len) == len;
     MidiMsg got[16]; int n = 0;
-    for (size_t i = 0; i < sizeof bytes && n < 16; i++) if (midi_parse(&p, bytes[i], &got[n])) n++;
-    T(n == 7, "MIDI: 7 messages");
+    for (int i = 0; i < 200 && n < 7; i++, usleep(5000)) while (n < 16 && cm_poll(&got[n])) n++;
+    usleep(20000);
+    while (n < 16 && cm_poll(&got[n])) n++;
+    T(ok && n == 7, "MIDI: 7 messages for the UI; the clock, a program change and a SysEx aren't among them");
     T(got[0].type == MM_NOTE && got[0].num == 60 && got[0].val == 100, "MIDI: note on");
     T(got[1].type == MM_NOTE_OFF && got[1].num == 62, "MIDI: running status, velocity 0 is note off");
-    T(got[2].type == MM_RT && got[2].num == 0xF8, "MIDI: a clock tick inside a message");
-    T(got[3].type == MM_CC && got[3].num == 7 && got[3].val == 64, "MIDI: ...doesn't break the CC around it");
-    T(got[4].type == MM_PB && got[4].val == 8192, "MIDI: pitch bend centre = 8192");
-    T(got[5].type == MM_NOTE_OFF && got[5].num == 60, "MIDI: SysEx skipped");
-    T(got[6].type == MM_CC && got[6].ch == 1 && got[6].num == 10 && got[6].val == 127, "MIDI: song position skipped, channel 2 CC");
+    T(got[2].type == MM_CC && got[2].num == 7 && got[2].val == 64, "MIDI: a clock tick inside a CC doesn't break it");
+    T(got[3].type == MM_PB && got[3].num == 0 && got[3].val == 8192, "MIDI: pitch bend centre = 8192");
+    T(got[4].type == MM_NOTE_OFF && got[4].num == 60, "MIDI: note off, after a SysEx");
+    T(got[5].type == MM_CC && got[5].ch == 1 && got[5].num == 10 && got[5].val == 127, "MIDI: song position skipped, channel 2 CC");
+    T(got[6].type == MM_CC && got[6].num == 8 && got[6].val == 99, "MIDI: a CC after the link's position");
+    ClockEv ev = { 0 }; uint32_t a = seen, b = seen, c = seen;
+    int ticks = engine_got(&e, 0xF8, &ev, &a), starts = engine_got(&e, 0xFA, &ev, &b);
+    double late = ev.t - t0;
+    int link = engine_got(&e, 0xF0, &ev, &c);
+    T(ticks == 1 && starts == 1 && late >= 0 && late < 1.0 && e.ev_w - seen == 3, "MIDI: the tick and Start reach the engine, with when they came");
+    T(link == 1 && fabs(ev.pos - 123.456) < 1e-4 && fabs(ev.bpm - 174.321) < 1e-3, "link: a leader's position message reaches the engine");
+
+    midi_ignore("368e:0018", 1);
+    int gone = port_is("KEYS");
+    usleep(2300000);   /* past the next look for devices */
+    T(ok && gone && port_is("KEYS"), "USB MIDI off: its port is let go and stays so, the other is kept");
+
+    midi_ignore("0582:012a", 1);
+    T(ok && port_is(""), "USB MIDI off for both: no port left");
+    cm_stop();
+    midi_ignore("368e:0018", 0), midi_ignore("0582:012a", 0);
+    fake_snd = NULL;
+    unsetenv("CONDUIT_LINK");
+    for (int i = 0; i < 2; i++) if (fd[i] >= 0) close(fd[i]);
+
+    /* the clock sent: a pseudo-terminal is a port whose two ways are apart, as a real one's are */
+    int pt = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+    ok = pt >= 0 && grantpt(pt) == 0 && unlockpt(pt) == 0;
+    int keep = ok ? open(ptsname(pt), O_RDWR | O_NOCTTY) : -1;
+    struct termios tio;
+    ok = keep >= 0 && tcgetattr(keep, &tio) == 0;
+    if (ok) cfmakeraw(&tio), ok = tcsetattr(keep, TCSANOW, &tio) == 0;
+    static Engine o;
+    o.p[P_CLOCK_OUT] = 1, o.p[P_START_OUT] = 1, o.p[P_OUT_DIV] = CLKDIV_X1;
+    o.tr.snap_beats = 4, o.tr.snap_run = 1, o.tr.snap_rate = 0.25;   /* a bar in 4 s: 60 BPM, 24 ticks a second */
+    if (ok) setenv("CONDUIT_MIDI_DEV", ptsname(pt), 1);
+    setenv("CONDUIT_LINK", "0", 1);
+    ok = ok && cm_start(&o) == 0;
+    for (int i = 0; ok && i < 300 && !midi_count(); i++) usleep(10000);
+    double st = eng_clock();
+    o.tr.snap_t = st;
+    __atomic_store_n(&o.tr.snap_seq, 2, __ATOMIC_RELEASE);
+    int first = -1, f8 = 0, stops = 0, others = 0;
+    for (int phase = 0; phase < 2; phase++) {
+        if (phase) cm_stop();
+        for (int i = 0; ok && i < (phase ? 1 : 100); i++) {
+            uint8_t in[256];
+            if (!phase) usleep(10000);
+            ssize_t r = read(pt, in, sizeof in);
+            for (ssize_t k = 0; k < r; k++) {
+                if (first < 0) first = in[k];
+                f8 += in[k] == 0xF8, stops += in[k] == 0xFC, others += in[k] != 0xF8 && in[k] != 0xFC && in[k] != 0xFA;
+            }
+        }
+    }
+    double ran = eng_clock() - st;
+    snprintf(cmd, sizeof cmd, "MIDI clock out of a port: Start first, %d ticks in %.2f s at 60 BPM (want %.0f), Stop as it closes", f8, ran, ran * 24);
+    T(ok && first == 0xFA && fabs(f8 - ran * 24) <= 2 && stops == 1 && !others, cmd);
+    unsetenv("CONDUIT_MIDI_DEV"), unsetenv("CONDUIT_LINK");
+    if (keep >= 0) close(keep);
+    if (pt >= 0) close(pt);
 }
 
 /* FX send: 0 keeps a track dry (past the FX), 1 puts it all through, and
@@ -1962,8 +2040,7 @@ int main(void)
     test_sync();
     test_mixdown();
     test_midi_clock();
-    test_midi_parse();
-    test_midi_ignore();
+    test_midi_ports();
     test_link_sync();
     test_fx_send();
     test_warm_clip();

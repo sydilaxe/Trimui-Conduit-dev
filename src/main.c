@@ -7,9 +7,9 @@
 #include "dsp.h"
 #include "wav.h"
 #include "session.h"
-#include "midi.h"
+#include "clockmidi.h"
 #include "font_data.h"
-#include "net.h"
+#include "https.h"
 #include "update.h"
 #include "applog.h"
 #include "usbaudio.h"   /* lib/brickio: the TrimUI apps' shared USB audio */
@@ -1711,7 +1711,7 @@ static void midi_apply(int i, const MidiMsg *m)
 static void midi_tick(void)
 {
     MidiMsg m;
-    while (midi_poll(&m)) {
+    while (cm_poll(&m)) {
         perf_midi_in(1);
         char b[48]; Bind tmp = { m.type == MM_NOTE_OFF ? MM_NOTE : m.type, m.ch, m.num, 0 };
         bind_str(&tmp, b, sizeof b);
@@ -2376,8 +2376,8 @@ static void log_engine(void)
 {
     Engine *e = &G.eng;
     uint32_t under = e->underruns, over = e->overruns;
-    char midi[160]; midi_devices(midi, sizeof midi);
-    int nfol, lstate; midi_link_status(&nfol, &lstate);
+    char midi[160]; cm_devices(midi, sizeof midi);
+    int nfol, lstate; cm_link_status(&nfol, &lstate);
     char trks[120] = "";
     static const char *const sh[] = { "-", "armed", "rec", "stop", "play", "dub" };
     for (int k = 0; k < CD_TRACKS; k++)
@@ -3125,7 +3125,7 @@ static void row_info(int id, char *v, size_t sz, int maxch)
     }
     else if (id == ROW_FOLDER) fit(v, sz, G.rec_dir, maxch);
     else if (id == ROW_TEMPO) {
-        int nfol, lstate; midi_link_status(&nfol, &lstate);
+        int nfol, lstate; cm_link_status(&nfol, &lstate);
         if (e->tr.linked) snprintf(v, sz, "a leading Brick (USB link) %.2f BPM, %s", e->tr.bpm, e->tr.running ? "playing" : "stopped");
         else if (e->tr.bpm > 0) snprintf(v, sz, "MIDI clock %.1f BPM, %s%s", e->tr.bpm, e->tr.ext_run ? "playing" : "stopped",
                                          e->tr.following ? "" : "  (not followed)");
@@ -3133,7 +3133,7 @@ static void row_info(int id, char *v, size_t sz, int maxch)
                                          nfol ? (nfol == 1 ? ", leading a Brick" : ", leading Bricks") : "");
         else snprintf(v, sz, "no bar yet: the first synced loop sets it");
     } else if (id == ROW_MIDI_DEV) {
-        midi_devices(md, sizeof md);
+        cm_devices(md, sizeof md);
         fit(v, sz, md[0] ? md : "none (plug in a USB MIDI device)", maxch);
     }
     else snprintf(v, sz, "%s | in %.1f kHz | %d in devs | xrun %u/%u | btn %d | %s",
@@ -3665,7 +3665,7 @@ static void draw(void)
         for (int b = 0; b < shown; b++)
             lamp(316 + b * 17, 25, 5, b == 0 ? C_ACCENT : C_PLAY, b == lit);
         char tb[64];
-        int nfol, lstate; midi_link_status(&nfol, &lstate);
+        int nfol, lstate; cm_link_status(&nfol, &lstate);
         if (e->tr.following) {
             if (e->tr.bpm > 0) snprintf(tb, sizeof tb, "%s %.1f BPM%s", e->tr.linked ? "LINK" : "MIDI", e->tr.bpm, e->tr.running ? "" : " (stopped)");
             else snprintf(tb, sizeof tb, "MIDI: no clock");
@@ -4417,7 +4417,8 @@ int main(int argc, char **argv)
     G.upd_auto = !test;
 #endif
     if (getenv("CONDUIT_UPDATE")) G.upd_auto = atoi(getenv("CONDUIT_UPDATE")) != 0;
-    if (G.upd_auto) net_init("cacert.pem");
+    update_setup(&conduit_release);
+    if (G.upd_auto) https_init("Conduit/" CONDUIT_VERSION " (TrimUI Brick)", "cacert.pem");
     fprintf(stderr, "[conduit] update check %s (%s)\n", G.upd_auto ? "on" : "off", update_asset());
 
     SDL_SetHint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
@@ -4454,7 +4455,7 @@ int main(int argc, char **argv)
         /* every channel to Conduit (process_mc): it routes them itself (route.c, the routing page); MIX ONLY,
          * the mix on the pop-up's output pair and the input from its input pair, as before */
         bio_route();
-        UaConfig ac = { .app = "CONDUIT", .speaker_guard = 0, .process = NULL, .process_mc = bio_process_mc, .ud = &G.eng,
+        UaConfig ac = { .app = "CONDUIT", .brick_name = "Conduit", .speaker_guard = 0, .process = NULL, .process_mc = bio_process_mc, .ud = &G.eng,
                         .log = perf_log, .settings = audio_txt, .opened = bio_opened, .rate = CD_SR };
         ua_start(&ac);
         bio_tick();
@@ -4463,7 +4464,7 @@ int main(int argc, char **argv)
         open_input(0);
     }
     perf_log("AUDIO", "path: %s", G.bio ? "brickio (lib/brickio)" : "SDL (audio_path=sdl)");
-    midi_start(&G.eng);
+    cm_start(&G.eng);
     fprintf(stderr, "[conduit] audio driver %s, input '%s', recordings -> %s\n",
             SDL_GetCurrentAudioDriver(), G.in_open, G.rec_dir);
     for (int i = 0; i < SDL_GetNumAudioDevices(1); i++)
@@ -4508,8 +4509,8 @@ int main(int argc, char **argv)
     perf_where("closing");
 
     save_cfg();
-    if (G.bio) ua_set_ipad(0);   /* gives the clock link its port back: before midi_stop, which ends the link */
-    midi_stop();
+    if (G.bio) ua_set_ipad(0);   /* gives the clock link its port back: before cm_stop, which ends the link */
+    cm_stop();
     if (G.auto_on) { for (int k = 0; k < CD_TRACKS; k++) trk(k)->overdub = 0; SDL_Delay(30); }
     if (G.bio) ua_stop();
     if (G.in_dev) SDL_CloseAudioDevice(G.in_dev);
