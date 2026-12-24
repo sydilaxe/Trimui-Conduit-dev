@@ -163,7 +163,10 @@
 <figure>{{shot page_IO_2 The IO page, second screen}}</figure>
 {{controls IO 2}}
 <h2>The audio pop-up</h2>
-<p>Hold <kbd>MENU</kbd> on any screen for the full audio settings. <kbd>B</kbd> closes it. If it has an <i>IPAD USB</i> row, an iPad on the bottom port can record the Brick (RECORD) or be recorded by it (SAMPLE).</p>
+<p>Hold <kbd>MENU</kbd> on any screen for the full audio settings. <kbd>B</kbd> closes it. Three rows show only when they apply:</p>
+<ul><li><b>CLOCK</b>, for an interface with more than one clock: its own, or its ADAT input's. NOT LOCKED means the chosen one has no signal.</li>
+<li><b>USB MIDI</b>: OFF leaves the output interface's own MIDI alone. Use it if that MIDI makes the sound stall, as the bluebox's can. Other MIDI devices keep working.</li>
+<li><b>IPAD USB</b>: an iPad on the bottom USB-C port records Conduit (RECORD) or is Conduit's input (SAMPLE), with MIDI both ways. Choose the Brick as the input or output on the iPad. The clock link between Bricks stops following while it is on. Tried on a Brick Pro only so far.</li></ul>
 <figure class="half"><div>{{shot audio The audio pop-up}}<figcaption>OUTPUT, INPUT and BUFFER are the same as on the IO page. On BUFFER, <kbd>A</kbd> keeps the size in use now for this interface.</figcaption></div>
 <div>{{shot routing The routing page}}<figcaption>On ROUTING, <kbd>A</kbd> opens this page: each track's own input and output.</figcaption></div></figure>
 <h2>Routing, for interfaces with more than two channels</h2>
