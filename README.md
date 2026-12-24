@@ -783,11 +783,30 @@ Both are kept between runs and can be mapped to MIDI.
 - USB MIDI comes with the same driver (it appears as `/dev/snd/midiC*D*`);
   `conduit_diag.sh` lists the MIDI devices too.
 
-**An interface's clock source** (brickio 0.7.2): an interface with more than one, as the MCHStreamer
-(its own clock, or its ADAT input's), shows a **CLOCK** row in the audio pop-up. It is kept in `audio.txt`
-as `clock@<vendor:product>=internal` or `=adat`, and **CLOCK … NOT LOCKED** comes up (and is logged) when the
-chosen source has no signal: with ADAT, the device on the other end of the optical cable must be on and
-sending. Brickio 0.7.2 also knows good buffer settings for the MCHStreamer ADAT, MixPre-6 II, bluebox and
+<!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
+**CLOCK, USB MIDI and IPAD USB** are rows of the audio pop-up that show only when they apply:
+
+- **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
+  (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
+  device at the other end of the optical cable must be on and sending.
+- **USB MIDI**, when the output is an interface with MIDI of its own: OFF leaves that interface's MIDI alone, notes and
+  clock both ways. It is for one whose MIDI makes the sound stall, such as the bluebox. Other MIDI devices keep working.
+- **IPAD USB** joins an iPad to the Brick's **bottom** USB-C port, with nothing to install on the iPad:
+  - **RECORD**: the iPad records the app. Choose the Brick as the input in AUM, GarageBand or another audio app. The
+    app plays on through its own output too.
+  - **SAMPLE**: what the iPad plays is the app's input, in place of the interface's. Choose the Brick as the iPad's
+    output.
+  - MIDI goes both ways in either. Sound goes one way at a time, which is the port's limit.
+  - The row says **plug in the iPad** until the iPad is there, then **iPad connected**. It is OFF each time the app
+    starts. The clock link between Bricks uses the same port, so an app that has one stops following over it until
+    this is OFF again.
+  - Tried on a Brick Pro; not yet on a Brick or Brick Hammer.
+
+CLOCK and USB MIDI are kept for each interface, in `audio.txt`: `clock@<vendor:product>=internal` or `=adat`, and
+`midi@<vendor:product>=off`.
+<!-- end brickio popup-rows -->
+
+Brickio also knows good buffer settings for the MCHStreamer ADAT, MixPre-6 II, bluebox and
 OP-Z, keeps interfaces whose USB packets are shorter than 1 ms on the Brick's own driver, and its newer
 driver (`snd-usb-audio-bk.ko`) no longer fails with "open: Invalid argument" on high-speed interfaces.
 
