@@ -405,17 +405,20 @@ double eng_time_rate(const float *tp, float bend) { return tp[P_STRETCH] > 0.5f 
 
 /* The loop region [ls, le) as set by the user, and the crossfade length xf.
  * What plays is [ls, le - xf): its first xf frames are blended with the last
- * xf frames of the region, so the seam where it wraps doesn't click. */
+ * xf frames of the region, so the seam where it wraps doesn't click. The
+ * window is a part of what plays, the seam on top of it: a quarter of four
+ * bars is a bar exactly, and stays on the bar. */
 static void loop_region(int len, const float *tp, int *ls, int *le, int *xf)
 {
     float a = clampf(tp[P_LOOP_START], 0.f, 1.f), b = clampf(tp[P_LOOP_END], 0.f, 1.f);
     if (b < a) { float t = a; a = b; b = t; }
-    int s = (int)(a * len), en = (int)(b * len);
-    if (en > len) en = len;
-    if (en - s < MIN_TAKE / 4) { en = s + MIN_TAKE / 4; if (en > len) { en = len; s = en - MIN_TAKE / 4; if (s < 0) s = 0; } }
-    int f = CD_XFADE;
-    if (f > (en - s) / 4) f = (en - s) / 4;
-    *ls = s; *le = en; *xf = f;
+    int whole = len - (CD_XFADE < len / 4 ? CD_XFADE : len / 4);   /* what plays with the window open */
+    int s = (int)(a * whole), L = a <= 0.f && b >= 1.f ? whole : (int)(((double)b - a) * whole + 0.5);
+    if (L < MIN_TAKE / 4) L = MIN_TAKE / 4 < whole ? MIN_TAKE / 4 : whole;
+    if (s + L > whole) s = whole - L;
+    int f = CD_XFADE < L / 3 ? CD_XFADE : L / 3;
+    if (s + L + f > len) f = len - s - L;
+    *ls = s; *le = s + L + f; *xf = f;
 }
 
 void eng_loop_range(const Engine *e, int t, int *ls, int *le)
@@ -808,23 +811,22 @@ static double lock_target(const Engine *e, const Track *t, const TC *c)
     return c->rev ? c->end - 1 - d : c->ls + d;
 }
 
-/* a jump: the old playhead keeps going where it was (next at from) and
- * fades out under the new one */
+/* the window w changed to [ls, le): at p that is heard, as p is outside it or in either one's seam (where a
+ * loop is blended with its end), so it takes a crossfade, even when the new place lines up with the old */
+static int win_cut(const LoopWin *w, int ls, int le, int xf, double p)
+{
+    if (w->ls == ls && w->le == le) return 0;
+    return p < ls + xf || p >= le - xf || p < w->ls + w->xf || p >= w->le - w->xf;
+}
+
+/* a jump: the old playhead keeps going where it was (next at from), in the
+ * window it was in, and fades out under the new one */
 static void start_jump(Track *t, double from)
 {
     if (t->play_g <= 0.f) return;
+    t->xwin = t->win_now;
     t->xpos = from;
     t->xleft = CD_FADE;
-}
-
-/* the take at any position (the fading playhead may be outside the window) */
-static inline void raw_at(const float *buf, int len, double p, float *l, float *r)
-{
-    if (p < 0) p = 0;
-    if (p > len - 1.001) p = len - 1.001;
-    int i0 = (int)p; float fr = (float)(p - i0);
-    *l = buf[2 * i0] * (1 - fr) + buf[2 * i0 + 2] * fr;
-    *r = buf[2 * i0 + 1] * (1 - fr) + buf[2 * i0 + 3] * fr;
 }
 
 /* ------------------------------------------------------- time-stretch */
@@ -1650,15 +1652,17 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                 /* where it plays this frame */
                 if (c->lock) {
                     double tg = lock_target(e, t, c);
-                    double d = tg - wrap(t->pos + c->speed, ls, L);
+                    double nx = t->pos + c->speed, d = tg - wrap(nx, ls, L);
                     if (d > L / 2.0) d -= L; else if (d < -L / 2.0) d += L;
-                    if (!t->snap && fabs(d) > JUMP_TOL) start_jump(t, t->pos + c->speed);
+                    if (fabs(d) > JUMP_TOL || win_cut(&t->win_now, ls, le, xf, nx)) { if (!t->snap) start_jump(t, nx); }
                     t->pos = tg;
-                } else if (t->pos < ls || t->pos >= end) {
-                    if (!t->snap) start_jump(t, t->pos);
-                    t->pos = wrap(t->pos, ls, L);
+                } else {
+                    int out = t->pos < ls || t->pos >= end;
+                    if (!t->snap && (out || win_cut(&t->win_now, ls, le, xf, t->pos))) start_jump(t, t->pos);
+                    if (out) t->pos = wrap(t->pos, ls, L);
                 }
                 t->snap = 0;
+                t->win_now = (LoopWin){ ls, le, xf };
 
                 int writing = (t->overdub || c->decay_always) && !e->busy;
                 if (writing && !t->writing) {
@@ -1715,7 +1719,7 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                     if (t->xleft > 0) {
                         /* a jump: the old playhead fades out under the new one */
                         float ol, orr, wo = (float)t->xleft / CD_FADE;
-                        raw_at(t->buf, t->len, t->xpos, &ol, &orr);
+                        loop_at(t->buf, t->xwin.ls, t->xwin.le, t->xwin.xf, wrap(t->xpos, t->xwin.ls, t->xwin.le - t->xwin.xf - t->xwin.ls), &ol, &orr);
                         dl = dl * (1 - wo) + ol * wo; dr = dr * (1 - wo) + orr * wo;
                         t->xpos += c->speed; t->xleft--;
                     }

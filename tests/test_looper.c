@@ -175,6 +175,23 @@ static void test_scenes(void)
     rm(e);
 }
 
+/* a window is a part of the bars: a quarter of four is a bar, and is still on it many bars later */
+static void test_window(void)
+{
+    Engine *e = mk(20); e->p[P_TEMPO_ON] = 1; e->p[P_TEMPO] = 120; load(e, 0, 96000 * 4, 200, 0.2f); int ls, le;
+    eng_loop_range(e, 0, &ls, &le); T(ls == 0 && le == 96000 * 4, "window: open, the whole take");
+    e->trk[0].p[P_LOOP_START] = 0.5f; e->trk[0].p[P_LOOP_END] = 0.75f; eng_loop_range(e, 0, &ls, &le); T(ls == 96000 * 2 && le == 96000 * 3, "window: a quarter of four bars, the third bar");
+    float far = 0; for (int i = 0; i < 24; i++) { run(e, 96000 / B * B, NULL); double d = e->trk[0].pos - 96000 * 2 - fmod(e->tr.phase, 1) * 96000; d = fabs(d); far = fmaxf(far, (float)fmin(d, 96000 - d)); }
+    T(far < 2, "window: on the bar 24 bars later");
+    /* moved while it plays, wherever it is: a crossfade, never a click */
+    float worst = 0; static float o[4096 * 2];
+    for (int i = 0; i < 40; i++) { e->trk[0].p[P_LOOP_START] = 0.25f * (float)(i * 7 % 4); e->trk[0].p[P_LOOP_END] = e->trk[0].p[P_LOOP_START] + (i & 1 ? 0.25f : 0.125f); run(e, 4096, o); worst = fmaxf(worst, step(o, 4096)); run(e, 5120, NULL); }
+    printf("     biggest step %.3f\n", worst); T(worst < 0.012f, "window: no click when it moves"); e->trk[0].p[P_LOOP_START] = 0.5f;
+    e->trk[0].p[P_LOOP_END] = 0.5f; eng_loop_range(e, 0, &ls, &le); T(le > ls && ls >= 0 && le <= 96000 * 4, "window: never empty");
+    e->trk[0].p[P_LOOP_START] = e->trk[0].p[P_LOOP_END] = 1; eng_loop_range(e, 0, &ls, &le); T(le > ls && le <= 96000 * 4, "window: ... at the end either");
+    rm(e);
+}
+
 static void test_tempo(void)
 {
     Engine *e = mk(10); e->p[P_TEMPO_ON] = 1; e->p[P_TEMPO] = 120; static float o[96000 * 2 * 2];
@@ -350,7 +367,7 @@ static void test_session(void)
 
 int main(void)
 {
-    test_redo(); test_multiply(); test_copy_swap(); test_capture(); test_scenes(); test_tempo();
+    test_redo(); test_multiply(); test_copy_swap(); test_capture(); test_scenes(); test_window(); test_tempo();
     test_stretch(); test_eq(); test_glue(); test_mix(); test_leftovers(); test_session();
     printf("\n%d failed\n", fails);
     return fails != 0;

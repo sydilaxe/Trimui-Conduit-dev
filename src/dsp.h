@@ -135,6 +135,9 @@ typedef struct {
     int eq_on, f_on, ready, hot;   /* f_on: -1 low-pass, 1 high-pass */
 } TrackEq;
 
+/* a loop window as it plays: [ls, le - xf), its first xf frames blended with the xf after its end */
+typedef struct { int ls, le, xf; } LoopWin;
+
 /* the glue compressor (stereo-linked, RMS, soft knee) */
 typedef struct { float det, hp, gr, g, gt; int cnt; } Glue;
 
@@ -228,6 +231,7 @@ typedef struct {
     float gs, gv;              /* smoothed FX and reverb sends */
     float dc[2];               /* the soft clipper's DC blocker */
     double xpos; int xleft;    /* jump crossfade: the old playhead, fading out */
+    LoopWin win_now, xwin;     /* the window the last frame played in; the old playhead's */
     int snap;                  /* next locked frame jumps without a crossfade */
     int clear_pending;         /* erase once the fade-out ends */
     volatile int decay_armed;  /* Decay: Always may degrade the loop (the UI saved an undo step first) */
