@@ -21,7 +21,7 @@ CPU      := cortex_a53
 APP      := conduit
 APPDIR   := Apps/Conduit
 SDL_INC  := third_party/SDL2-2.30.9-headers
-SRC      := src/main.c src/dsp.c src/route.c src/wav.c src/clockmidi.c src/bloom.c src/midiverb2.c src/verb.c \
+SRC      := src/main.c src/dsp.c src/motion.c src/route.c src/wav.c src/clockmidi.c src/bloom.c src/midiverb2.c src/verb.c \
             src/update.c src/applog.c src/session.c
 # lib/brickio: the TrimUI apps' shared code (copied from sydilaxe/Brickio-dev, see lib/brickio/BRICKIO_VERSION): the
 # USB audio, MIDI and the clock's wiring (mclock.c and aclock.c come with it; Conduit's engine keeps its own clock, src/clockmidi.c),
@@ -104,24 +104,30 @@ build/test_duplex: lib/brickio/tests/test_duplex.c lib/brickio/duplex.c lib/bric
 	@mkdir -p build
 	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ lib/brickio/tests/test_duplex.c lib/brickio/duplex.c -ldl -lpthread -lm
 # (glob, open and fopen go through the test, for its stand-in sound cards; _FORTIFY_SOURCE would call open by another name)
-build/test_dsp: tests/test_dsp.c src/dsp.c src/wav.c src/clockmidi.c $(BIO_MIDI) $(HDR) src/bloom.c src/midiverb2.c src/verb.c
+build/test_dsp: tests/test_dsp.c src/dsp.c src/motion.c src/wav.c src/clockmidi.c $(BIO_MIDI) $(HDR) src/bloom.c src/midiverb2.c src/verb.c
 	@mkdir -p build
-	$(HOST_CC) -std=gnu11 -O1 -g -U_FORTIFY_SOURCE -Wall -Wextra -Wno-format-truncation -fsanitize=address,undefined -Ilib/brickio -o $@ tests/test_dsp.c src/dsp.c src/wav.c src/clockmidi.c \
+	$(HOST_CC) -std=gnu11 -O1 -g -U_FORTIFY_SOURCE -Wall -Wextra -Wno-format-truncation -fsanitize=address,undefined -Ilib/brickio -o $@ tests/test_dsp.c src/dsp.c src/motion.c src/wav.c src/clockmidi.c \
 		$(BIO_MIDI) src/bloom.c src/midiverb2.c src/verb.c -Wl,--wrap=glob,--wrap=open,--wrap=fopen -lm -lpthread
 
 # takes and time: redo, multiply, copy, capture, scenes, tempo, time-stretch, EQ, glue
-build/test_looper: tests/test_looper.c src/session.c src/session.h src/wav.c src/wav.h src/dsp.c src/bloom.c src/midiverb2.c src/verb.c src/dsp.h src/bloom.h src/midiverb2.h src/verb.h
+build/test_looper: tests/test_looper.c src/session.c src/session.h src/wav.c src/wav.h src/dsp.c src/motion.c src/bloom.c src/midiverb2.c src/verb.c src/dsp.h src/motion.h src/bloom.h src/midiverb2.h src/verb.h
 	@mkdir -p build
-	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ tests/test_looper.c src/session.c src/wav.c src/dsp.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
+	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ tests/test_looper.c src/session.c src/wav.c src/dsp.c src/motion.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
+
+# the moves (src/motion.c), live and in a mixdown, and scenes that glide in
+build/test_motion: tests/test_motion.c src/dsp.c src/motion.c src/bloom.c src/midiverb2.c src/verb.c src/dsp.h src/motion.h src/bloom.h src/midiverb2.h src/verb.h
+	@mkdir -p build
+	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o $@ tests/test_motion.c src/dsp.c src/motion.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
 
 # the multichannel routing (src/route.c) and the engine's lanes and track outputs
-build/test_route: tests/test_route.c src/route.c src/route.h lib/brickio/uaroute.c lib/brickio/uaroute.h src/dsp.c src/dsp.h src/bloom.c src/midiverb2.c src/verb.c src/bloom.h src/midiverb2.h src/verb.h
+build/test_route: tests/test_route.c src/route.c src/route.h lib/brickio/uaroute.c lib/brickio/uaroute.h src/dsp.c src/dsp.h src/motion.c src/motion.h src/bloom.c src/midiverb2.c src/verb.c src/bloom.h src/midiverb2.h src/verb.h
 	@mkdir -p build
-	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -Ilib/brickio -o $@ tests/test_route.c src/route.c lib/brickio/uaroute.c src/dsp.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
+	$(HOST_CC) -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -Ilib/brickio -o $@ tests/test_route.c src/route.c lib/brickio/uaroute.c src/dsp.c src/motion.c src/bloom.c src/midiverb2.c src/verb.c -lm -lpthread
 
-test: build/test_dsp build/test_looper build/test_route build/test_aring build/test_duplex
+test: build/test_dsp build/test_looper build/test_motion build/test_route build/test_aring build/test_duplex
 	build/test_dsp
 	build/test_looper
+	build/test_motion
 	build/test_route
 	build/test_aring
 	build/test_duplex

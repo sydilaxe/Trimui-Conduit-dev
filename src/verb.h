@@ -15,6 +15,7 @@ typedef struct {
     int type;                  /* the type running (-1: none yet) */
     float *pre; int pre_cap, pre_w;
     VerbEq lo, hi;
+    float lev;                 /* the level the last block ended on (below 0: none yet) */
 } Verb;
 
 enum { VERB_EXACT_1, VERB_EXACT_2, VERB_ADJ_1, VERB_ADJ_2 };
