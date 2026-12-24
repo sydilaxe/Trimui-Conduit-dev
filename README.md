@@ -8,7 +8,7 @@ crush and delay, overdub layers, map every control to MIDI, and save the mix
 and each track as WAVs on the MicroSD card. Written in C on SDL2 only, and
 built for **MustardOS (muOS)**, without Python or extra libraries.
 
-**Latest release:** [v1.6](../../releases/tag/v1.6) · [all releases](../../releases)
+**Latest release:** [v1.6.1](../../releases/tag/v1.6.1) · [all releases](../../releases)
 
 **Manual:** [Conduit-manual.pdf](../../releases/latest/download/Conduit-manual.pdf), with every release: a quick
 start, a one-page button chart, each screen and setting, how-tos and what to try when something is wrong.

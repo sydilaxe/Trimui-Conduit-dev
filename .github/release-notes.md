@@ -6,6 +6,13 @@ MustardOS.
 Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, install it from
 **Applications → Archive Manager**, then open **Applications → Conduit**. Press MENU to quit.
 
+## Fixed in v1.6.1
+
+- **Shortened loops stay on the bar.** A synced loop with its window shortened (TRACK → Start / End, or the left stick)
+  slipped 7.5 ms off the bar on every pass: a one-bar window was 90 ms off after twelve bars. Shortened windows in saved
+  sessions now play up to 10 ms longer.
+- **No click when the window moves.** Moving the window of a synced loop while it played could click.
+
 ## New in v1.6
 
 - **BRICK AUDIO** on the audio pop-up: one Brick plays into another over USB. SEND plays this app into every Brick listening;

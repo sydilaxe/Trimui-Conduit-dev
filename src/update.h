@@ -5,7 +5,7 @@
 #include "appupdate.h"
 
 #ifndef CONDUIT_VERSION
-#define CONDUIT_VERSION "1.6"
+#define CONDUIT_VERSION "1.6.1"
 #endif
 
 extern const UpdateApp conduit_release;
