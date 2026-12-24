@@ -784,7 +784,7 @@ Both are kept between runs and can be mapped to MIDI.
   `conduit_diag.sh` lists the MIDI devices too.
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**CLOCK, USB MIDI and IPAD USB** are rows of the audio pop-up that show only when they apply:
+**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply:
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
   (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
@@ -794,13 +794,27 @@ Both are kept between runs and can be mapped to MIDI.
 - **IPAD USB** joins an iPad to the Brick's **bottom** USB-C port, with nothing to install on the iPad:
   - **RECORD**: the iPad records the app. Choose the Brick as the input in AUM, GarageBand or another audio app. The
     app plays on through its own output too.
+  - **RECORD 4 CH** and **RECORD 8 CH**, in the apps with a ROUTING page: the iPad records outputs 1-4 or 1-8, each on
+    its own, as ROUTING sends them, even with a stereo interface. That one plays outputs 1-2 only: a part sent to 3-4
+    is heard there only if ROUTING keeps it in the mix.
   - **SAMPLE**: what the iPad plays is the app's input, in place of the interface's. Choose the Brick as the iPad's
     output.
+  - **SAMPLE 4 CH** and **SAMPLE 8 CH**, in the apps with a ROUTING page: the iPad's channels are inputs 1-4 or 1-8,
+    each one for ROUTING to pick, in place of the interface's inputs of those numbers. In AUM, send tracks to the
+    Brick's outputs 1-2, 3-4 and so on.
   - MIDI goes both ways in either. Sound goes one way at a time, which is the port's limit.
   - The row says **plug in the iPad** until the iPad is there, then **iPad connected**. It is OFF each time the app
     starts. The clock link between Bricks uses the same port, so an app that has one stops following over it until
     this is OFF again.
   - Tried on a Brick Pro; not yet on a Brick or Brick Hammer.
+- **BRICK AUDIO** plays one Brick into another, over the cable of the clock link: a powered USB hub in the **top** port
+  of the Brick that sends, and the **bottom** port of the Brick that listens in that hub.
+  - **SEND**: the app's output goes to every Brick listening. The app plays on through its own output too.
+  - **LISTEN**: the other Brick's sound is the app's input, in place of the interface's.
+  - The row says **link a Brick** until the other one is there, then the name of its app. Both need the same sample
+    rate; the row says so when they differ, and nothing is played until they agree.
+  - It is OFF each time the app starts. LISTEN and IPAD USB use the same port: turning one on turns the other off.
+  - Not yet tried on two Bricks.
 
 CLOCK and USB MIDI are kept for each interface, in `audio.txt`: `clock@<vendor:product>=internal` or `=adat`, and
 `midi@<vendor:product>=off`.
@@ -851,7 +865,7 @@ make test-e2e     # the desktop build, run headless on SDL's disk audio driver,
                   #   with a FIFO standing in for a USB MIDI device
 make manual       # build/Conduit-manual.pdf (needs Chrome or Chromium, pdftotext, numpy and Pillow)
 make package      # build/Conduit-mustardos.muxapp
-make update-test  # the self-update end to end, against tools/fake_github.py (a local GitHub)
+make update-test  # the self-update end to end, against lib/brickio/tools/fake_github.py (a local GitHub)
 make version      # the version built (CONDUIT_VERSION in src/main.c, or VERSION=x.y.z)
 ```
 
@@ -871,15 +885,15 @@ on the website, or run the workflow by hand with a tag): the package and the
 manual are built as the tag's version and published with `.github/release-notes.md`. CI fails when
 the tag isn't the source's version, when the README's line differs from it, or when it is behind the newest tag.
 
-The updater (`src/update.c`, `src/net.c`, the same as Columbia Street's and Jaffedrone's)
-reaches GitHub over HTTPS with [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 3.6.7, which
+The updater (brickio's `appupdate` and `https`, the same in every app; `src/update.c` says which release and
+which files are yours) reaches GitHub over HTTPS with [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 3.6.7, which
 `make` downloads (pinned by its SHA-256) into `third_party/mbedtls/` (not committed), builds with
-`tools/mbedtls.mk` and links in statically. Mbed TLS is under Apache-2.0 (or GPL-2.0-or-later); the
+`lib/brickio/tools/mbedtls.mk` and links in statically. Mbed TLS is under Apache-2.0 (or GPL-2.0-or-later); the
 package carries its licence as `LICENSE-mbedtls.txt`. `Apps/Conduit/cacert.pem` is curl's extract of
 Mozilla's CA certificates (MPL-2.0), which the updater checks GitHub's certificate against.
 `build/conduit_update APP_DIR [--force]` (from `src/main_update.c`) checks for a newer release and
 installs it into `APP_DIR`, as the app does on **A**; point `CONDUIT_UPDATE_API` at
-`tools/fake_github.py` (`http://127.0.0.1:8766/latest.json`) to try one without the internet.
+`lib/brickio/tools/fake_github.py` (`http://127.0.0.1:8766/latest.json`) to try one without the internet.
 Releases must stay full releases marked Latest (the updater reads GitHub's latest release, which
 leaves pre-releases and drafts out), tagged `v<number>.<number>...`, higher each time.
 
@@ -891,24 +905,24 @@ Backspace=SELECT, Enter=START, Esc=MENU.
 ```
 src/main.c          UI, input (buttons, sticks, MIDI map), devices, save/load, self-test
 src/applog.c        the log (log.txt): timestamps, stderr, STAT / HW / INPUT, the monitor thread, crashes
-src/update.c, net.c self-update: GitHub's latest release, the download and unzip; HTTPS (Mbed TLS)
+src/update.c        self-update: which release is Conduit's and which files are yours (the rest: brickio's appupdate, https)
 src/dsp.c           engine: input FIFO, four tracks, sync transport (MIDI clock, the USB link), overdub/undo, FX, mixdown
 src/session.c       sessions and the autosave (its own thread)
 src/route.c         routing (brickio's routing page): brickio's channels into the engine's lanes, the mix and tracks out
-src/midi.c          USB MIDI in and clock out: raw ALSA devices, parser, reader thread; the USB link's leader side
+src/clockmidi.c     USB MIDI and the clock on brickio: its messages to the UI, the clock in and out to and from the engine
 src/verb.c          the reverb send: tone, pre-delay, the Bloom, width, level
 src/midiverb2.c     MidiVerb II programs 45 and 49, exact (from midiverb_emulator)
 src/bloom.c         the adjustable Bloom (the same design in floating point)
 src/wav.c           WAV writer (fsync) and reader (+ resampler)
 src/font_data.h     embedded DejaVu Sans Mono glyphs (make font: tools/genfont.py)
-lib/brickio/        the TrimUI apps' shared USB audio, from sydilaxe/Brickio-dev (BRICKIO_VERSION says which):
-                    its audio and the clock link between Bricks (link.c: the bottom port as a USB gadget, finding
-                    followers) are built; Conduit keeps its own MIDI
+lib/brickio/        the TrimUI apps' shared code, from sydilaxe/Brickio-dev (BRICKIO_VERSION says which):
+                    the USB audio, MIDI, the clock's wiring, the link between Bricks (its clock and its sound), the
+                    updater and the build's tools. Conduit's engine keeps its own musical clock
 Apps/Conduit/       the app folder: launch.sh, conduit_diag.sh, sysinfo.sh
 mustardos/          MustardOS: mux_launch.sh, wake_screen.sh, the list glyph
 third_party/        SDL2 headers for the cross build
 docs/manual/        the PDF manual's words and style
-tools/              mksdlstub.py (link stub), genfont.py, manual.py and manual_loops.py (the PDF manual)
+tools/              genfont.py, manual.py and manual_loops.py (the PDF manual)
 tests/              unit tests and the end-to-end script
 ```
 

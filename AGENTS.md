@@ -42,7 +42,7 @@ A setting changed by hand, from the buttons or MIDI, goes through `set_param`: a
 The build follows the other TrimUI apps (sydilaxe/Trimui-RadioScan-dev, Trimui-Columbiastreet-dev):
 `make all` cross-compiles `build/trimui/conduit` with zig (aarch64, glibc 2.28) against the SDL2 headers
 in `third_party/` and a link-time stand-in for the device's `libSDL2-2.0.so.0`
-(`tools/mksdlstub.py`); the firmware's own SDL2 is loaded at run time. Without zig on the path,
+(`lib/brickio/tools/mksdlstub.py`); the firmware's own SDL2 is loaded at run time. Without zig on the path,
 `pip install ziglang==0.14.1`. `make desktop` builds `build/desktop/conduit` for this computer.
 
 `make package` makes one package, `build/Conduit-mustardos.muxapp`: the app folder (`Apps/Conduit` in
@@ -54,11 +54,11 @@ firmwares side by side; it is a CI artifact, not a release asset. The firmware i
 `plat.h` (the log's SYS line, and the raw joystick's defaults in `load_cfg`: NextUI numbers the Brick's buttons
 B 0, A 1, Y 2, X 3 ... MENU 8, with L2 / R2 on axes 2 and 5). No TrimUI OS or KNULLI packages.
 
-The app updates itself from this repo's latest GitHub release (`src/update.c`, `src/net.c` with Mbed TLS,
-`Apps/Conduit/cacert.pem`; the same updater as Columbia Street's and Jaffedrone's): releases must stay
+The app updates itself from this repo's latest GitHub release (brickio's `appupdate` and `https` with Mbed TLS,
+`Apps/Conduit/cacert.pem`; the same updater in every app): releases must stay
 full releases marked Latest with a `v<number>...` tag higher than the last, and the package's name and
 its `Conduit/` folder must stay as they are, or installed copies stop finding their updates. An update
-never writes the user's files (`conduit.cfg`, `recordings/`, the logs): keep `keep_users` in `update.c`
+never writes the user's files (`conduit.cfg`, `recordings/`, the logs): keep `mine` in `src/update.c`
 in step with any new one. `make update-test` (CI runs it) checks it end to end.
 
 `mux_launch.sh` holds MustardOS's idle off while the app is open (its Idle Mute would stop the sound two
@@ -76,7 +76,7 @@ HINT. When you add a long operation, set `perf_where` (or call `busy_note`), so 
 was. `Apps/Conduit/sysinfo.sh` is the TrimUI apps' shared system report: keep it byte for byte the same
 as HI5's. `make` also links `build/trimui/conduit.debug`, unstripped, for reading a CRASH.
 
-`make test` runs the engine, looper (`tests/test_looper.c`: takes, capture, scenes, tempo, stretch, EQ, glue, sessions), routing, MIDI parser and WAV unit tests (ASan/UBSan); `make test-e2e` runs the
+`make test` runs the engine, looper (`tests/test_looper.c`: takes, capture, scenes, tempo, stretch, EQ, glue, sessions), routing, MIDI (brickio's reader on stand-in sound cards) and WAV unit tests (ASan/UBSan); `make test-e2e` runs the
 desktop build headless on SDL's disk audio driver (`tests/e2e.sh`: two synced tracks, FX, overdub,
 save, resample, reload, and MIDI clock and learning through a FIFO given as `CONDUIT_MIDI_DEV`; then
 that every kind of log line appeared, a crash is logged with `--crash-test`, and SIGTERM closes cleanly). Keep both
