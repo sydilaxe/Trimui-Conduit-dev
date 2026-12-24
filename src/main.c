@@ -9,6 +9,7 @@
 #include "wav.h"
 #include "session.h"
 #include "clockmidi.h"
+#include "wifisync.h"
 #include "font_data.h"
 #include "https.h"
 #include "update.h"
@@ -100,6 +101,7 @@ static const char *const L_OUTCH[] = { "Stereo", "Mono" };
 static const char *const L_TEMPO[] = { "First loop sets the bar", "Set tempo" };
 static const char *const L_CLICK[] = { "Off", "While recording", "Always" };
 static const char *const L_COUNT[] = { "Off", "1 bar", "2 bars" };
+static const char *const L_WIFI[] = { "Off", "Auto (follow a leader, else lead)", "Lead", "Follow" };
 static const char *const L_WAIT[] = { "At once", "For the beat", "For the bar", "For 2 bars", "For 4 bars" };
 static const char *const L_WHEN[] = { "On the next bar", "At once" };
 static const char *const L_GLIDE[] = { "Off (all at once)", "Over 1/2 bar", "Over 1 bar", "Over 2 bars", "Over 4 bars", "Over 8 bars", "Over 16 bars" };
@@ -228,6 +230,7 @@ static const ParamDesc PD[P_COUNT] = {
     [P_MSC_FREEZE] = { "Master freeze", 0, 1, 1, 1, K_ENUM, L_ONOFF },
     [P_CLOCK]      = { "Sync to", 0, 2, 1, 1, K_ENUM, L_CLOCK },
     [P_WAIT]       = { "Buttons wait", 0, 4, 1, 1, K_ENUM, L_WAIT },
+    [P_WIFI]       = { "Wi-Fi sync", 0, 3, 1, 1, K_ENUM, L_WIFI },
     [P_REC_WAIT]   = { "Rec waits for bar", 0, 1, 1, 1, K_ENUM, L_ONOFF },
     [P_BEATS]      = { "Beats per bar", 1, 16, 1, 4, K_INT, 0 },
     [P_CLOCK_OFS]  = { "Clock offset", -100, 100, 1, 10, K_MS, 0 },
@@ -268,7 +271,7 @@ static const char *const PKEY[P_COUNT] = {
     [P_MSC_TRIG] = "master_scatter_picks", [P_MSC_HITS] = "master_scatter_hits", [P_MSC_STEPS] = "master_scatter_steps",
     [P_MSC_ROT] = "master_scatter_rotate", [P_MSC_EVOLVE] = "master_scatter_evolve", [P_MSC_ATTACK] = "master_scatter_attack_ms",
     [P_MSC_FB] = "master_scatter_feedback", [P_MSC_FREEZE] = "master_scatter_freeze", [P_CLOCK] = "sync_to",
-    [P_REC_WAIT] = "rec_wait", [P_WAIT] = "buttons_wait", [P_BEATS] = "beats_per_bar", [P_CLOCK_OFS] = "clock_offset_ms",
+    [P_WIFI] = "wifi_sync", [P_REC_WAIT] = "rec_wait", [P_WAIT] = "buttons_wait", [P_BEATS] = "beats_per_bar", [P_CLOCK_OFS] = "clock_offset_ms",
     [P_CLOCK_START] = "midi_start_stop", [P_CLOCK_OUT] = "midi_clock_send",
     [P_START_OUT] = "midi_start_out", [P_IN_DIV] = "midi_in_div", [P_OUT_DIV] = "midi_out_div",
     [P_STRETCH] = "stretch", [P_EQ_LOW] = "eq_low", [P_EQ_MID] = "eq_mid", [P_EQ_HIGH] = "eq_high",
@@ -324,7 +327,7 @@ static const int GRID[PG_N][64] = {
     [PG_MIX] = { GCOL(GT_SCENES), ROW_SCENE1, ROW_SCENE1 - 1, ROW_SCENE1 - 2, ROW_SCENE4,
                  GCOL(GT_GLUE), P_GLUE, GPAIR, P_GLUE_ATT, P_GLUE_REL,
                  GCOL(GT_KEEP), GPAIR, P_SCENE_WHEN, P_SCENE_GLIDE, P_CAP_BARS, P_AUTOSAVE, ROW_END },
-    [PG_SYNC] = { GCOL(GT_CLOCK), GPAIR, P_BEATS, P_REC_WAIT, GPAIR, P_WAIT, P_CLOCK_OFS, ROW_TEMPO,
+    [PG_SYNC] = { GCOL(GT_CLOCK), GPAIR, P_BEATS, P_REC_WAIT, GPAIR, P_WAIT, P_CLOCK_OFS, P_WIFI, ROW_TEMPO,
                   GCOL(GT_TEMPO), GPAIR, P_TEMPO_ON, P_TEMPO, GPAIR, P_CLICK, P_CLICK_LVL, P_COUNT_IN, GBREAK,
                   GCOL(GT_MIDI), P_CLOCK, GPAIR, P_CLOCK_START, P_IN_DIV, ROW_MIDI_DEV,
                   GCOL(GT_MIDI_OUT), GPAIR, P_CLOCK_OUT, P_START_OUT, P_OUT_DIV, ROW_END },
@@ -597,7 +600,7 @@ static const int PERSIST[] = { P_MASTER, P_MONITOR, P_IN_GAIN, P_IN_CHAN, P_OUT_
                                P_MSC_DIV, P_MSC_AMOUNT, P_MSC_GATE, P_MSC_BARS, P_MSC_TRIG, P_MSC_HITS, P_MSC_STEPS, P_MSC_ROT,
                                P_MSC_EVOLVE, P_MSC_ATTACK, P_MSC_FB,
                                P_GLUE, P_GLUE_ATT, P_GLUE_REL, P_TEMPO_ON, P_TEMPO, P_CLICK, P_CLICK_LVL, P_COUNT_IN,
-                               P_SCENE_WHEN, P_SCENE_GLIDE, P_CAP_BARS, P_AUTOSAVE, P_WAIT };
+                               P_SCENE_WHEN, P_SCENE_GLIDE, P_CAP_BARS, P_AUTOSAVE, P_WAIT, P_WIFI };
 /* the old multichannel settings: read from conduit.cfg (no longer written), into routing.txt once (route_load) */
 static const int LEGACY[] = { P_MC, P_MC_OUT, P_MC_IN, P_TRK_IN1, P_TRK_IN2, P_TRK_IN3, P_TRK_IN4 };
 static int legacy_seen;
@@ -2441,6 +2444,9 @@ static void log_watch(void)
     }
 }
 
+/* units heard over Wi-Fi are led */
+static int wifi_leads(void) { SyncStatus w = ws_status(); return w.leading && w.peers > 0; }
+
 /* with each STAT line: the engine's side */
 static void log_engine(void)
 {
@@ -2456,15 +2462,20 @@ static void log_engine(void)
     char tr[96];
     if (e->tr.cyc > 0)
         snprintf(tr, sizeof tr, "bar %.3f s (%.1f BPM)%s%s", e->tr.cyc / CD_SR, 60.0 * CD_SR * e->p[P_BEATS] / e->tr.cyc,
-                 e->tr.linked ? ", following a Brick" : e->tr.following ? ", following MIDI clock" : "",
+                 e->tr.wifi ? ", following over Wi-Fi" : e->tr.linked ? ", following a Brick" : e->tr.following ? ", following MIDI clock" : "",
                  e->tr.running ? "" : ", stopped");
     else snprintf(tr, sizeof tr, "no bar yet");
+    SyncStatus ws = ws_status();
+    char wifi[80] = "off";
+    if (e->p[P_WIFI] > 0.5f)
+        snprintf(wifi, sizeof wifi, "%d heard, %s, %.1f ms off, %.1f ms away", ws.peers, ws.following ? "following" : ws.leading ? "leading" : "no leader",
+                 ws.offset_ms, ws.delay_ms);
     perf_log("ENGINE", "input '%s'%s, peak %.1f dB | output peak %.1f dB | input FIFO: underruns %u (+%u), overflows %u "
-                       "(+%u), margin %d, clock x%.5f | %s | MIDI: %s | link: %d following, %s | tracks: %s",
+                       "(+%u), margin %d, clock x%.5f | %s | MIDI: %s | link: %d following, %s | Wi-Fi sync: %s | tracks: %s",
              G.in_open, G.in_failed ? " (failed)" : "", e->in_peak > 0 ? 20 * log10f(e->in_peak) : -120.f,
              e->out_peak > 0 ? 20 * log10f(e->out_peak) : -120.f, under, under - LG.under, over, over - LG.over, e->margin,
              e->in_ratio, tr, midi[0] ? midi : "none", nfol, lstate == 2 ? "a leader sending" : lstate == 1 ? "waiting for a leader" : "off",
-             trks);
+             wifi, trks);
     if (under > LG.under && LG.under + 3 <= under)
         perf_log("HINT", "the input ran dry %u times: the interface delivers unevenly (a bus-powered one on a weak "
                          "port, or a busy hub); try a powered hub, or set CONDUIT_BUFFER=1024 in launch.sh", under - LG.under);
@@ -3210,11 +3221,11 @@ static void row_info(int id, char *v, size_t sz, int maxch)
     else if (id == ROW_FOLDER) fit(v, sz, G.rec_dir, maxch);
     else if (id == ROW_TEMPO) {
         int nfol, lstate; cm_link_status(&nfol, &lstate);
-        if (e->tr.linked) snprintf(v, sz, "a leading Brick (USB link) %.2f BPM, %s", e->tr.bpm, e->tr.running ? "playing" : "stopped");
+        if (e->tr.linked) snprintf(v, sz, "%s %.2f BPM, %s", e->tr.wifi ? "a leader over Wi-Fi" : "a leading Brick (USB link)", e->tr.bpm, e->tr.running ? "playing" : "stopped");
         else if (e->tr.bpm > 0) snprintf(v, sz, "MIDI clock %.1f BPM, %s%s", e->tr.bpm, e->tr.ext_run ? "playing" : "stopped",
                                          e->tr.following ? "" : "  (not followed)");
         else if (e->tr.cyc > 0) snprintf(v, sz, "bar %.3f s (%s)%s", e->tr.cyc / CD_SR, eng_tempo_bar(e->p) > 0 ? "set tempo" : "first loop",
-                                         nfol ? (nfol == 1 ? ", leading a Brick" : ", leading Bricks") : "");
+                                         nfol ? (nfol == 1 ? ", leading a Brick" : ", leading Bricks") : wifi_leads() ? ", leading over Wi-Fi" : "");
         else snprintf(v, sz, "no bar yet: the first synced loop sets it");
     } else if (id == ROW_MIDI_DEV) {
         cm_devices(md, sizeof md);
@@ -3246,7 +3257,7 @@ static void grid_name(int id, char *o, size_t sz)
         { P_AUTOPLAY, "Auto loop" }, { P_IN_FX_SEND, "FX" }, { P_IN_VERB_SEND, "Reverb" }, { P_IN_PRINT, "Record" },
         { P_MASTER, "Master" }, { P_SAVE_FMT, "Save as" }, { P_IN_CHAN, "Channels" }, { P_OUT_MONO, "Output" }, { P_BEATS, "Beats" }, { P_CLOCK_OFS, "Offset" },
         { P_CLOCK_START, "Start in" }, { P_CLOCK_OUT, "Clock out" }, { P_START_OUT, "Start out" },
-        { P_IN_DIV, "Ratio" }, { P_OUT_DIV, "Ratio" }, { P_REC_WAIT, "Rec waits" }, { P_WAIT, "Buttons" }, { P_SC_ROT, "Rotate" }, { P_SYNC, "Length" },
+        { P_IN_DIV, "Ratio" }, { P_OUT_DIV, "Ratio" }, { P_REC_WAIT, "Rec waits" }, { P_WAIT, "Buttons" }, { P_WIFI, "Wi-Fi" }, { P_SC_ROT, "Rotate" }, { P_SYNC, "Length" },
         { P_FX_SEND, "FX" }, { P_VERB_SEND, "Reverb" },
         { P_SC_MODE, "Mode" }, { P_MSC_MODE, "Mode" }, { P_SC_DIV, "Slice" }, { P_MSC_DIV, "Slice" },
         { P_SC_TRIG, "Picks" }, { P_MSC_TRIG, "Picks" }, { P_SC_BARS, "Length" }, { P_MSC_BARS, "Length" },
@@ -3282,6 +3293,7 @@ static int grid_off(int id)
         return *pp(id <= P_MV1_DEPTH ? P_MV1_TO : id <= P_MV2_DEPTH ? P_MV2_TO : P_FMV_TO) < 0.5f;
     if (id == P_TRES) return G.eng.trk[G.sel].p[P_TFILT] == 0;
     if (id == P_GLUE_ATT || id == P_GLUE_REL) return G.eng.p[P_GLUE] < 0.005f;
+    if (id == P_CLOCK_START && (int)G.eng.p[P_WIFI] % 2) return 0;                 /* a leader over Wi-Fi may be */
     if (id == P_CLOCK_START || id == P_IN_DIV) return G.eng.p[P_CLOCK] < 0.5f;     /* no clock followed */
     if (id == P_START_OUT || id == P_OUT_DIV) return G.eng.p[P_CLOCK_OUT] < 0.5f;  /* none sent */
     return 0;
@@ -3306,6 +3318,7 @@ static const char *const *grid_segs(int id, int *n)
     case P_TEMPO_ON: { static const char *const c[] = { "Loop", "Set" }; *n = 2; return c; }
     case P_CLICK: { static const char *const c[] = { "Off", "Rec", "On" }; *n = 3; return c; }
     case P_COUNT_IN: { static const char *const c[] = { "Off", "1 bar", "2 bars" }; *n = 3; return c; }
+    case P_WIFI: { static const char *const c[] = { "Off", "Auto", "Lead", "Follow" }; *n = 4; return c; }
     case P_WAIT: { static const char *const c[] = { "Now", "Beat", "Bar", "2 bars", "4 bars" }; *n = 5; return c; }
     case P_SCENE_WHEN: { static const char *const c[] = { "Bar", "Now" }; *n = 2; return c; }
     case P_CAP_BARS: *n = 4; return bars;
@@ -3595,12 +3608,14 @@ static void update_watch(Uint32 now)
     /* the check has answered (or won't be made, or gave up), and no prompt is up: brickio's audio mode
      * turns Wi-Fi off from here, for steadier audio (CONDUIT_WIFI=1 keeps it on). The prompt is only
      * offered at the start, while Wi-Fi is still on */
-    static int wifi_handed;
+    static int wifi_handed, wifi_off;
     if (!wifi_handed && (!G.upd_auto || u->state == UP_CURRENT || (u->state == UP_CHECK_FAILED && G.upd_tries >= 5) ||
                          (u->state == UP_AVAILABLE && !G.upd_open))) {
         wifi_handed = 1;
-        ua_wifi(0);
     }
+    /* (and Wi-Fi sync needs it, on again if it was off) */
+    ws_mode((int)G.eng.p[P_WIFI]);
+    if (wifi_off != (wifi_handed && G.eng.p[P_WIFI] < 0.5f)) ua_wifi(!(wifi_off = !wifi_off));
     if (u->state == UP_INSTALLED && !G.relaunch_at) {
         fprintf(stderr, "[conduit] update: v%s installed, relaunching\n", u->latest);
         G.relaunch_at = now + 1200; /* long enough to read "restarting" */
@@ -3765,12 +3780,12 @@ static void draw(void)
         char tb[64];
         int nfol, lstate; cm_link_status(&nfol, &lstate);
         if (e->tr.following) {
-            if (e->tr.bpm > 0) snprintf(tb, sizeof tb, "%s %.1f BPM%s", e->tr.linked ? "LINK" : "MIDI", e->tr.bpm, e->tr.running ? "" : " (stopped)");
+            if (e->tr.bpm > 0) snprintf(tb, sizeof tb, "%s %.1f BPM%s", e->tr.wifi ? "WI-FI" : e->tr.linked ? "LINK" : "MIDI", e->tr.bpm, e->tr.running ? "" : " (stopped)");
             else snprintf(tb, sizeof tb, "MIDI: no clock");
         } else if (e->tr.cyc > 0) snprintf(tb, sizeof tb, "bar %.2f s (first loop)%s", e->tr.cyc / CD_SR,
-                                           nfol ? "  LEADING" : "");
+                                           nfol || wifi_leads() ? "  LEADING" : "");
         else snprintf(tb, sizeof tb, "first loop sets the bar");
-        if (!e->tr.following && eng_tempo_bar(e->p) > 0) snprintf(tb, sizeof tb, "%.1f BPM%s", e->p[P_TEMPO], nfol ? "  LEADING" : "");
+        if (!e->tr.following && eng_tempo_bar(e->p) > 0) snprintf(tb, sizeof tb, "%.1f BPM%s", e->p[P_TEMPO], nfol || wifi_leads() ? "  LEADING" : "");
         if (e->scene_req >= 0 || e->scene_cur >= 0) {
             size_t tl = strlen(tb);
             snprintf(tb + tl, sizeof tb - tl, "  SCENE %d%s", (e->scene_req >= 0 ? e->scene_req : e->scene_cur) + 1, e->scene_req >= 0 ? "..." : "");
@@ -4584,6 +4599,7 @@ int main(int argc, char **argv)
     }
     perf_log("AUDIO", "path: %s", G.bio ? "brickio (lib/brickio)" : "SDL (audio_path=sdl)");
     cm_start(&G.eng);
+    ws_init(&G.eng, &(WsConfig){ cm_link_leads, cm_wifi_pos });
     fprintf(stderr, "[conduit] audio driver %s, input '%s', recordings -> %s\n",
             SDL_GetCurrentAudioDriver(), G.in_open, G.rec_dir);
     for (int i = 0; i < SDL_GetNumAudioDevices(1); i++)
@@ -4629,6 +4645,7 @@ int main(int argc, char **argv)
 
     save_cfg();
     if (G.bio) ua_set_ipad(0);   /* gives the clock link its port back: before cm_stop, which ends the link */
+    ws_stop();
     cm_stop();
     if (G.auto_on) { for (int k = 0; k < CD_TRACKS; k++) trk(k)->overdub = 0; SDL_Delay(30); }
     if (G.bio) ua_stop();

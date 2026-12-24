@@ -254,6 +254,25 @@ other, and a leader can still use USB audio and MIDI gear on the same hub.
 or that it leads. `CONDUIT_LINK=0` in `launch.sh` leaves the bottom port alone;
 `CONDUIT_MIDI_CLOCK=0` never sends clock.
 
+### Tempo over Wi-Fi
+
+Without cables: units on the same Wi-Fi network can share a tempo. It's the
+sync that HI5 and Jaffedrone have, so Conduit can follow them or lead them.
+**SYNC → BAR → Wi-Fi** is Off unless you turn it on:
+
+- *Follow* puts the loops at the leader's tempo and on its bar, and stops and
+  starts them with it (**Start in**: *Ignore* leaves that to you).
+- *Lead* gives the others Conduit's tempo and bar.
+- *Auto* follows a leader there is. Once Conduit has a loop or a set tempo it
+  can lead too; with several units on *Auto* one of them is picked, so set the
+  one that should lead to *Lead*.
+
+It works whatever **Sync to** says, and a MIDI clock or a Brick on the USB link
+that Conduit follows is passed on over Wi-Fi. The top line and **SYNC → Tempo**
+say who is followed. While it's on, Wi-Fi stays on (otherwise Conduit turns it
+off for steadier sound), so turn it off again when you play alone. Wi-Fi is
+less exact than the USB link; for tight timing use the cable.
+
 A synced track pitched away from 0 plays free (it's faster or slower); set
 it back to 0 and it rejoins the beat. A *Free* track is any length and runs
 in its own time.
@@ -735,7 +754,7 @@ Each line in `log.txt` starts with the seconds since Conduit started and a tag:
 | `LATENCY` | after IO → Latency test | The round trip measured through a cable from the output to the input, the interface included. |
 | `STAT` | every 10 s | Audio load (how much of each buffer's time the sound took to make), dropouts, late callbacks, clicks, the screen's frame rate, the processor's clock and temperature. |
 | `PROC` | every 10 s | Processor time for the app and its busiest threads, memory, page faults. |
-| `ENGINE` | every 10 s | Input level, output level, the input FIFO (underruns mean the interface delivered unevenly), the input's real clock, tempo and sync, MIDI devices, the USB link, each track's state. |
+| `ENGINE` | every 10 s | Input level, output level, the input FIFO (underruns mean the interface delivered unevenly), the input's real clock, tempo and sync, MIDI devices, the USB link, Wi-Fi sync, each track's state. |
 | `INPUT` | every 10 s | Button presses, how long a press took to show on the screen (average and worst), the longest hold, time since the last press, MIDI messages in. |
 | `HW` | every minute | Battery (charge, charging, volts, current), every temperature sensor, free space for recordings. Also when the charger is plugged in or out. |
 | `USB`, `SOUND`, `PAD` | as it happens | A USB device, sound card or input device plugged in (`+`) or out (`-`), and what was there at start. |
@@ -955,6 +974,7 @@ src/dsp.c           engine: input FIFO, four tracks, sync transport (MIDI clock,
 src/motion.c        the moves: shapes, rates, and what they do to a copy of the settings
 src/session.c       sessions and the autosave (its own thread)
 src/route.c         routing (brickio's routing page): brickio's channels into the engine's lanes, the mix and tracks out
+src/wifisync.c      tempo over Wi-Fi: Conduit's side of brickio's sync, leading and following
 src/clockmidi.c     USB MIDI and the clock on brickio: its messages to the UI, the clock in and out to and from the engine
 src/verb.c          the reverb send: tone, pre-delay, the Bloom, width, level
 src/midiverb2.c     MidiVerb II programs 45 and 49, exact (from midiverb_emulator)

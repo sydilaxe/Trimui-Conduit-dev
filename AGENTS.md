@@ -80,7 +80,7 @@ HINT. When you add a long operation, set `perf_where` (or call `busy_note`), so 
 was. `Apps/Conduit/sysinfo.sh` is the TrimUI apps' shared system report: keep it byte for byte the same
 as HI5's. `make` also links `build/trimui/conduit.debug`, unstripped, for reading a CRASH.
 
-`make test` runs the engine, looper (`tests/test_looper.c`: takes, capture, scenes, tempo, stretch, EQ, glue, sessions), routing, MIDI (brickio's reader on stand-in sound cards) and WAV unit tests (ASan/UBSan); `make test-e2e` runs the
+`make test` runs the engine, looper (`tests/test_looper.c`: takes, capture, scenes, tempo, stretch, EQ, glue, sessions), Wi-Fi sync (`tests/test_wifisync.c`), routing, MIDI (brickio's reader on stand-in sound cards) and WAV unit tests (ASan/UBSan); `make test-e2e` runs the
 desktop build headless on SDL's disk audio driver (`tests/e2e.sh`: two synced tracks, FX, overdub,
 save, resample, reload, and MIDI clock and learning through a FIFO given as `CONDUIT_MIDI_DEV`; then
 that every kind of log line appeared, a crash is logged with `--crash-test`, and SIGTERM closes cleanly). Keep both

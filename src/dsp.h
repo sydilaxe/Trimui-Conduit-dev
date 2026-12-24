@@ -56,6 +56,7 @@ typedef enum {
     /* sync */
     P_CLOCK, P_REC_WAIT, P_BEATS, P_CLOCK_OFS, P_CLOCK_START, P_CLOCK_OUT,
     P_START_OUT,               /* Start / Stop sent with the clock, or the clock alone */
+    P_WIFI,                    /* tempo over Wi-Fi: off, auto, lead, follow (wifisync.h) */
     P_IN_DIV, P_OUT_DIV,       /* the clock in / out at a ratio of the tempo (CLKDIV_*) */
     P_TEMPO_ON, P_TEMPO,       /* the bar from a set tempo (BPM), not the first loop */
     P_CLICK, P_CLICK_LVL,      /* metronome (CLICK_*), how loud */
@@ -295,9 +296,10 @@ typedef struct {
     /* a leading Brick's position over the USB link (link.h): where its sound
      * was (16ths) at lk_t, its exact tempo, whether it plays; lk_t 0: none */
     double lk_t, lk_pos, lk_bpm;
-    int lk_play;
+    int lk_play, lk_wifi;      /* ... and that it came over Wi-Fi (wifisync.h) */
     volatile int following;    /* the transport follows a clock or a Brick now (not the first loop) */
     volatile int linked;       /* ...a leading Brick's positions */
+    volatile int wifi;         /* ...over Wi-Fi */
     /* where the sound is, for the clock out (written by the audio thread each
      * block, read by the MIDI thread through snap_seq): the phase (bars) heard
      * at snap_t (seconds), bars per second, beats per bar, running */
@@ -339,7 +341,7 @@ typedef struct {
 #define CD_CAP_RING_T (1 << 20)
 
 #define CD_EVQ 1024
-typedef struct { uint8_t msg; double t, pos, bpm; } ClockEv; /* pos, bpm: a link position (msg 0xF0 / 0xF1) */
+typedef struct { uint8_t msg; double t, pos, bpm; } ClockEv; /* pos, bpm: a link position (msg 0xF0 / 0xF1; over Wi-Fi 0xF2 / 0xF3) */
 
 typedef struct {
     float p[P_COUNT];          /* global params (the per-track ones are in Track.p) */
@@ -430,6 +432,8 @@ double eng_clock(void);        /* the monotonic clock (seconds) MIDI times are o
  * its sound was at time t (16ths since its start), its exact tempo, whether
  * it plays. One producer at a time with eng_midi_clock. */
 void eng_link_pos(Engine *e, double pos16, double bpm, int playing, double t);
+/* the same from a leader over Wi-Fi, which is followed whatever P_CLOCK says */
+void eng_wifi_pos(Engine *e, double pos16, double bpm, int playing, double t);
 /* MIDI thread: where the sound is at time t (16ths since the transport
  * started), the tempo, and whether it runs and follows something else;
  * 0 until the audio has run */

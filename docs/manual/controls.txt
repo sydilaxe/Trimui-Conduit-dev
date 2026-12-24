@@ -110,6 +110,7 @@ Beats per bar: How many beats a bar has.
 Rec waits for bar: On: a synced take starts on the next bar line. Off: at once.
 Buttons wait: Play, stop, mute, reverse, the sends and scatter wait for the next beat or bar, or for the next 2 or 4 bars. Press again to call it off. Now: at once.
 Clock offset: Moves the loops earlier or later against your other gear.
+Wi-Fi sync: Keeps time with HI5, Jaffedrone and other Bricks on the same Wi-Fi network. Follow takes the tempo and bar from the one that leads, Lead gives them yours. Auto follows a leader, and can lead once you have a loop.
 Tempo: Shows the bar and tempo now, and where they come from. Only a display.
 Bar from: Whether your first loop sets the bar, or the tempo you set.
 Set tempo: The tempo, when Bar from is Set tempo. START + L2 taps it in.
