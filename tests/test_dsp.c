@@ -322,6 +322,73 @@ static void blocks(Engine *e, float level, int count)
     for (int k = 0; k < count; k++) { eng_push_input(e, in, 512); eng_ui_tick(e); eng_render(e, out, 512); }
 }
 
+/* how much of a sine of k cycles over the loop's n frames there is, and where in its cycle it is */
+static double sine_in(const float *b, int n, int k, double *ph)
+{
+    double c = 0, s = 0;
+    for (int i = 0; i < n; i++) { double a = 2 * M_PI * k * i / n; c += b[2 * i] * cos(a); s += b[2 * i] * sin(a); }
+    if (ph) *ph = atan2(c, s);
+    return 2 * sqrt(c * c + s * s) / n;
+}
+
+/* Decay: Wear: the highs go before the lows, flakes come off and stay off, nothing moves in time, no clicks at the
+ * seam, either way round; and undo has the loop as it was */
+static void test_wear(void)
+{
+    enum { N = 48000 };                /* a pass: a second */
+    int n = N + CD_XFADE / 2, ls, le;
+    float *st = malloc(sizeof(float) * 2 * n);
+    char msg[160];
+    for (int rev = 0; rev < 2; rev++) {
+        Engine *e = calloc(1, sizeof *e);
+        eng_init(e, 2);
+        for (int i = 0; i < n; i++)
+            st[2 * i] = st[2 * i + 1] = (float)(0.3 * sin(2 * M_PI * 200 * i / N) + 0.1 * sin(2 * M_PI * 8000 * i / N));
+        eng_set_buffer(e, 0, st, n);
+        eng_loop_range(e, 0, &ls, &le);
+        Track *t = &e->trk[0];
+        t->p[P_REVERSE] = (float)rev; t->p[P_DECAY] = 0.1f; t->p[P_DECAY_MODE] = 2;
+        eng_play_toggle(e, 0);
+        const float *b = t->buf + 2 * ls;
+        double p0, p1, h0, h1, lo0 = sine_in(b, N, 200, &p0), hi0 = sine_in(b, N, 8000, &h0);
+        blocks(e, 0, 20 * N / 512);    /* 20 passes */
+        double lo = sine_in(b, N, 200, &p1) / lo0, hi = sine_in(b, N, 8000, &h1) / hi0;
+        /* the filter alone: (1 - 0.1 (1 - cos w))^20 at 8 kHz is 0.36, at 200 Hz 1; the level 0.99^20 = 0.82 */
+        snprintf(msg, sizeof msg, "Wear%s: after 20 passes at 10%%, 200 Hz at %.2f (want near 0.8), 8 kHz at %.2f (want near 0.3)",
+                 rev ? ", backwards" : "", lo, hi);
+        T(lo > 0.65 && lo < 0.84 && hi > 0.2 && hi < 0.33, msg);
+        snprintf(msg, sizeof msg, "... nothing moved in time: %.4f and %.4f of a frame (want 0)",
+                 (p1 - p0) / (2 * M_PI) * N / 200, (h1 - h0) / (2 * M_PI) * N / 8000);
+        T(fabs(p1 - p0) / (2 * M_PI) * N / 200 < 0.3 && fabs(h1 - h0) / (2 * M_PI) * N / 8000 < 0.05, msg);
+        /* flakes: 10 ms pieces well under the rest */
+        int holes = 0;
+        for (int k = 0; k < 100; k++) holes += mean_abs(b + 2 * k * 480, 480) < 0.8 * mean_abs(b, N);
+        snprintf(msg, sizeof msg, "... flakes came off: %d of 100 pieces are holes (want some, not most)", holes);
+        T(holes > 0 && holes < 50, msg);
+        T(eng_undo_count(e, 0) == 1 && eng_undo(e, 0) == UNDO_DUB && !memcmp(t->buf, st, sizeof(float) * 2 * n), "... undo has the loop as it was");
+        eng_free(e); free(e);
+    }
+
+    /* a low sine alone: what is written is as smooth as it was, at the seam and in the flakes */
+    Engine *e = calloc(1, sizeof *e);
+    eng_init(e, 2);
+    for (int i = 0; i < n; i++) st[2 * i] = st[2 * i + 1] = (float)(0.5 * sin(2 * M_PI * 100 * i / N));
+    eng_set_buffer(e, 0, st, n);
+    Track *t = &e->trk[0];
+    t->p[P_DECAY] = 0.5f; t->p[P_DECAY_MODE] = 2;
+    eng_play_toggle(e, 0);
+    blocks(e, 0, 5 * N / 512);
+    float out[2 * 512], last = 0, step = 0;
+    for (int i = 0; i < 6 * N / 512; i++) {
+        float in[2 * 512] = { 0 };
+        eng_push_input(e, in, 512); eng_ui_tick(e); eng_render(e, out, 512);
+        for (int k = 0; k < 512; k++) { if (i || k) step = fmaxf(step, fabsf(out[2 * k] - last)); last = out[2 * k]; }
+    }
+    snprintf(msg, sizeof msg, "... no clicks: the most from one frame to the next %.4f (the sine's own 0.0065)", step);
+    T(step > 0.001f && step < 0.0085f, msg);
+    eng_free(e); free(e); free(st);
+}
+
 /* Loop decay: each pass scales the loop; only while overdubbing unless
  * Decay is Always; Always saves an undo step first; and with a little decay,
  * layer upon layer of the same part levels off instead of growing. */
@@ -2037,6 +2104,7 @@ int main(void)
     test_overdub_timing();
     test_erase();
     test_decay();
+    test_wear();
     test_sync();
     test_mixdown();
     test_midi_clock();

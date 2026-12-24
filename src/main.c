@@ -80,7 +80,7 @@ static const char *const L_FILT[] = { "Off", "Low-pass", "High-pass", "Band-pass
 static const char *const L_DSYNC[] = { "Free (ms)", "1/16 bar", "1/8 bar", "1/4 bar", "1/3 bar", "1/2 bar", "1 bar" };
 static const char *const L_TRIG[] = { "Instant", "Threshold" };
 static const char *const L_FMT[] = { "16-bit PCM", "32-bit float" };
-static const char *const L_DECAY[] = { "While overdubbing", "Always (loop fades)" };
+static const char *const L_DECAY[] = { "While overdubbing", "Always (loop fades)", "Always (loop wears like tape)" };
 static const char *const L_LEN[] = { "Synced (whole bars)", "Free" };
 static const char *const L_VERB[] = { "Bloom 1  exact MidiVerb II #45", "Bloom 2  exact MidiVerb II #49",
                                       "Bloom 1  adjustable", "Bloom 2  adjustable (+85 ms)" };
@@ -123,7 +123,7 @@ static const ParamDesc PD[P_COUNT] = {
     [P_FINE]       = { "Fine tune", -100, 100, 5, 25, K_CENTS, 0 },
     [P_REVERSE]    = { "Reverse", 0, 1, 1, 1, K_ENUM, L_ONOFF },
     [P_DECAY]      = { "Loop decay", 0, 0.5f, 0.005f, 0.05f, K_DECAY, 0 },
-    [P_DECAY_MODE] = { "Decay", 0, 1, 1, 1, K_ENUM, L_DECAY },
+    [P_DECAY_MODE] = { "Decay", 0, 2, 1, 1, K_ENUM, L_DECAY },
     [P_VOLUME]     = { "Volume", 0, 1.5f, 0.05f, 0.25f, K_PCT, 0 },
     [P_PAN]        = { "Pan", -1, 1, 0.05f, 0.25f, K_PAN, 0 },
     [P_MUTE]       = { "Mute", 0, 1, 1, 1, K_ENUM, L_ONOFF },
@@ -2798,6 +2798,7 @@ static void value_str(int id, char *o, size_t sz)
         break;
     case K_DECAY:
         if (v < 0.0001f) snprintf(o, sz, "Off  (layers add up)");
+        else if (trk(G.sel)->p[P_DECAY_MODE] > 1.5f) snprintf(o, sz, "%.*f%% per pass  (wear)", v < 0.01f ? 2 : 1, v * 100);
         else snprintf(o, sz, "%.*f%% per pass  (%.2f dB)", v < 0.01f ? 2 : 1, v * 100, 20 * log10f(1 - v));
         break;
     case K_LOOPPOS: { char t[32]; fmt_time(t, sizeof t, v * trk(G.sel)->len / CD_SR); snprintf(o, sz, "%s  (%.1f%%)", t, v * 100); } break;
@@ -3244,7 +3245,7 @@ static int grid_off(int id)
 /* a few choices, short enough to show side by side */
 static const char *const *grid_segs(int id, int *n)
 {
-    static const char *const filt[] = { "Off", "LP", "HP", "BP" }, *const dec[] = { "Dub", "All" },
+    static const char *const filt[] = { "Off", "LP", "HP", "BP" }, *const dec[] = { "Dub", "Fade", "Wear" },
                              *const len[] = { "Sync", "Free" }, *const trig[] = { "Random", "Euclid" },
                              *const bars[] = { "1", "2", "4", "8" };
     switch (id) {
@@ -3263,7 +3264,7 @@ static const char *const *grid_segs(int id, int *n)
     case P_SCENE_WHEN: { static const char *const c[] = { "Bar", "Now" }; *n = 2; return c; }
     case P_CAP_BARS: *n = 4; return bars;
     case P_AUTOSAVE: { static const char *const c[] = { "Off", "On", "Reopen" }; *n = 3; return c; }
-    case P_DECAY_MODE: *n = 2; return dec;
+    case P_DECAY_MODE: *n = 3; return dec;
     case P_SYNC: *n = 2; return len;
     case P_SC_TRIG: case P_MSC_TRIG: *n = 2; return trig;
     case P_SC_BARS: case P_MSC_BARS: *n = 4; return bars;

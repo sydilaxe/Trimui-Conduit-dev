@@ -73,7 +73,7 @@ start, a one-page button chart, each screen and setting, how-tos and what to try
 - **Looper:** pitch ±24 semitones plus fine tune (tape-style varispeed, or
   **time-stretch**: the pitch changes and the loop stays in time),
   reverse, overdub (in time, unlimited layers), adjustable loop decay (while
-  overdubbing or always), and click-free seams, jumps, starts and stops.
+  overdubbing or always, or wearing out like tape), and click-free seams, jumps, starts and stops.
 - **Master FX:** drive → sample-rate reducer → bit crusher → resonant SVF
   (LP/HP/BP) → delay (free ms or synced to 1/16 … 1 bar, ping-pong, tone,
   low-cut, wow and saturation on the repeats), and a **glue compressor** on the mix. Each track's **FX send** decides how much of it goes through:
@@ -576,6 +576,17 @@ tape, rather than clipping harshly. **TRACK → Decay**
 chooses when: *While overdubbing* (the loop only wears while you're adding
 to it) or *Always* (it fades even while it just plays; the loop as it was
 when it started fading is kept as an undo step).
+
+**A loop that wears out.** The third choice, *Always (loop wears like tape)*
+(**Wear** on the page), makes the loop crumble as it plays instead of only
+getting quieter. Each pass takes a little off the highs, and now and then a
+flake of the tape comes off for good: a short dip in the level that is there
+on every pass after. The level sinks too, slowly (a tenth of Loop decay). A
+long, slow loop at 2 to 5% goes dark and full of holes over many minutes; at
+20% and more it falls apart while you listen. It keeps its time and pitch
+throughout. The loop as it was is kept as an undo step (SELECT + B brings it
+back), and what you overdub starts out fresh and wears from there. Layers
+pile up more here than with the other two choices, as so little level goes.
 
 If layers still land a little early or late with your interface, trim them
 with **IO → Dub align** (+ moves them earlier, − later).

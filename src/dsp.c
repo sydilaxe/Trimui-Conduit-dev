@@ -733,6 +733,63 @@ static inline void od_write_loop(float *buf, int idx, int ls, int le, int xf, fl
     if (idx - ls < xf) od_write(buf, le - xf + (idx - ls), il, ir, keep);
 }
 
+/* Decay: Wear. Each pass takes a little off the highs, and here and there a flake of the oxide comes off for good:
+ * a short dip in the level. amount is Loop decay's (0-0.5). */
+#define WEAR_FLAKES 1.0f      /* flakes a second of tape, at an amount of 1 */
+#define WEAR_LEVEL 0.1f       /* how much of the amount the level sinks by, a pass */
+
+static float wear_rnd(Wear *w)
+{
+    uint32_t x = w->rnd ? w->rnd : 0x2545F491u;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    w->rnd = x;
+    return (float)(x >> 8) * (1.f / 16777216.f);
+}
+
+static void wear_begin(Wear *w) { w->was[0].i = w->was[1].i = -1; w->len = 0; }
+
+/* the level left under the head this frame (1: no flake) */
+static inline float wear_flake(Wear *w, float amount)
+{
+    if (!w->len) {
+        if (wear_rnd(w) >= amount * (WEAR_FLAKES / CD_SR)) return 1.f;
+        w->at = 0;
+        w->len = (int)(CD_SR * (0.02f + 0.08f * wear_rnd(w)));
+        w->depth = 0.3f + 0.6f * wear_rnd(w);
+    }
+    float u = (float)w->at / w->len, y = 4.f * u * (1.f - u);
+    if (++w->at >= w->len) w->len = 0;
+    return 1.f - w->depth * y * y;
+}
+
+/* frame i as it was before this pass wrote it; one outside the loop is taken as the same as f, beside it */
+static inline void wear_was(const Wear *w, const float *buf, int i, int ls, int le, const float *f, float *l, float *r)
+{
+    for (int k = 0; k < 2; k++)
+        if (w->was[k].i == i) { *l = w->was[k].l; *r = w->was[k].r; return; }
+    if (i < ls || i >= le) { *l = f[0]; *r = f[1]; }
+    else { *l = buf[2 * i]; *r = buf[2 * i + 1]; }
+}
+
+/* the highs off frame i: it leans on the ones either side. The same both ways, so however many passes, the loop
+ * never moves in time */
+static inline void wear_frame(Wear *w, int k, float *buf, int i, int ls, int le, float amount)
+{
+    float *f = &buf[2 * i], h = amount * 0.5f, al, ar, bl, br;
+    wear_was(w, buf, i - 1, ls, le, f, &al, &ar);
+    wear_was(w, buf, i + 1, ls, le, f, &bl, &br);
+    w->was[k].i = i; w->was[k].l = f[0]; w->was[k].r = f[1];
+    f[0] += h * (al + bl - 2 * f[0]);
+    f[1] += h * (ar + br - 2 * f[1]);
+}
+
+/* one loop frame, before od_write_loop writes it: the end first, as its first frame follows the loop's last */
+static inline void wear_loop(Wear *w, float *buf, int idx, int ls, int le, int xf, float amount)
+{
+    if (idx - ls < xf) wear_frame(w, 1, buf, le - xf + (idx - ls), ls, le, amount);
+    wear_frame(w, 0, buf, idx, ls, le, amount);
+}
+
 /* the loop's sample at q in [ls, le - xf), with the seam crossfade */
 static inline void loop_val(const float *buf, int ls, int le, int xf, int q, float *l, float *r)
 {
@@ -774,6 +831,7 @@ typedef struct {
     double vr; int str;        /* time-stretch: the voice's own speed (its pitch); on */
     int rev, lock, gate;
     float keep; int decay_always;
+    float wear;                /* Decay: Wear: how much, or 0 */
     float gl, gr;              /* output gain targets */
     float send, vsend;         /* FX and reverb send targets */
     int scat;                  /* scatter on */
@@ -840,11 +898,23 @@ static void prep(const Engine *e, const Track *t, TC *c)
      * layers fade away over time and stacked overdubs can't keep growing */
     c->keep = 1.f - clampf(tp[P_DECAY], 0.f, 1.f);
     c->decay_always = tp[P_DECAY_MODE] > 0.5f && c->keep < 1.f && t->decay_armed;
+    if (tp[P_DECAY_MODE] > 1.5f) { c->wear = 1.f - c->keep; c->keep = 1.f - WEAR_LEVEL * c->wear; }
     pan_gains(tp, tp[P_MUTE] > 0.5f ? 0.f : tp[P_VOLUME] * clampf(t->xy, 0.f, 1.f), &c->gl, &c->gr);
     c->send = clampf(tp[P_FX_SEND], 0.f, 1.f);
     c->vsend = clampf(tp[P_VERB_SEND], 0.f, 1.f);
     c->scat = tp[P_SC_MODE] >= 0.5f;
     c->scbar = t->synced && t->cyc_rec > 0 ? t->cyc_rec : 0;
+}
+
+/* the write head over loop frame i: what is there, faded or worn, and l and r on top */
+static inline void write_head(Track *t, const TC *c, int i, float l, float r)
+{
+    float keep = c->keep;
+    if (c->wear > 0.f) {
+        wear_loop(&t->wear, t->buf, i, c->ls, c->le, c->xf, c->wear);
+        keep *= wear_flake(&t->wear, c->wear);
+    }
+    od_write_loop(t->buf, i, c->ls, c->le, c->xf, l, r, keep);
 }
 
 /* where a locked track plays: the take keeps its place in the bar */
@@ -1831,6 +1901,7 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                      * the playhead and bend the pitch of what is written. */
                     t->od_comp = cm0 < 0 ? 0 : cm0;
                     t->last_od = -1;
+                    wear_begin(&t->wear);
                 }
                 t->writing = writing;
                 if (writing && t->overdub) t->dubbed = 1;
@@ -1841,7 +1912,7 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                     int idx = (int)pp; if (idx >= end) idx = end - 1;
                     int rev = c->speed < 0;
                     if (t->last_od < ls || t->last_od >= end) {
-                        od_write_loop(t->buf, idx, ls, le, xf, wl, wr, c->keep);
+                        write_head(t, c, idx, wl, wr);
                     } else {
                         /* write every index the write head crossed since the
                          * last frame (fills gaps when rate > 1, skips
@@ -1851,7 +1922,7 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                             cur += rev ? -1 : 1;
                             if (cur >= end) cur = ls;
                             if (cur < ls) cur = end - 1;
-                            od_write_loop(t->buf, cur, ls, le, xf, wl, wr, c->keep);
+                            write_head(t, c, cur, wl, wr);
                         }
                     }
                     t->last_od = idx;
