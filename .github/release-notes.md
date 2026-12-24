@@ -16,7 +16,22 @@ explained, how-tos, and what to try when something is wrong. It is made anew wit
 **Sessions save faster.** Saving, and the autosave, write only the loops that changed, and opening a long session needs
 less memory.
 
+**A full SD card no longer costs your settings.** With no room left, closing Conduit used to empty `conduit.cfg`, and
+with it every setting and MIDI mapping. The settings, audio and routing files now keep their last good copy, and a
+settings save that fails is in `log.txt`.
+
+**Safer updates.** The updater only installs from a server whose certificate it has checked, and never over plain HTTP.
+
+**Fixed in the audio pop-up** (hold MENU):
+
+- **USB MIDI: OFF** now works. It was saved but did nothing. It's for interfaces whose MIDI makes the sound stall, such
+  as the bluebox; other MIDI interfaces keep working.
+- **IPAD USB: OFF** gives the bottom port back to the clock link between Bricks. The link used to stay off until
+  Conduit was restarted.
+
 **Fixed:** a loop recorded very hot no longer draws over the tracks next to it.
+
+**Also:** brickio 0.7.7, the TrimUI apps' shared USB audio.
 
 **Tidied:** the MIDI list no longer offers the old multichannel settings, which did nothing since the routing page
 replaced them.
