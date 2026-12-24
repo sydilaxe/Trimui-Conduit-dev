@@ -196,6 +196,14 @@ typedef struct {
     float fb_s, mix_s;         /* the delay's feedback and mix as the last block ended (a change is spread over the next) */
 } FxState;
 
+/* a loop worn by the head that writes it: what the last frames were before they were written (the highs go by a
+ * filter of three frames in a row), and the flake coming off now */
+typedef struct {
+    struct { int i; float l, r; } was[2];   /* in the loop, and in its end that the start is blended with */
+    int at, len; float depth;               /* the flake: this far into it, its length (0: none) */
+    uint32_t rnd;
+} Wear;
+
 typedef struct {
     float p[P_TRACK_N];        /* written by UI thread, read by audio thread */
     volatile float bend;       /* live pitch bend in semitones (stick / MIDI), not saved */
@@ -234,6 +242,7 @@ typedef struct {
     int stop_len;              /* REC: playable frames once known */
 
     int last_od;               /* last overdub write index */
+    Wear wear;                 /* Decay: Wear, as the write head goes along */
     double od_comp;            /* overdub write offset, fixed when writing starts */
     float play_g;              /* play / stop fade */
     float gl, gr;              /* smoothed output gains (volume, pan, mute) */
