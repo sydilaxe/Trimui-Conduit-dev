@@ -68,7 +68,7 @@ void eng_default_params(float *p)
     p[P_CLOCK_START] = START_FOLLOW; p[P_CLOCK_OUT] = 0.f;   /* nothing goes out until asked */
     p[P_START_OUT] = 1.f; p[P_IN_DIV] = CLKDIV_X1; p[P_OUT_DIV] = CLKDIV_X1;
     p[P_TEMPO_ON] = 0.f; p[P_TEMPO] = 120.f; p[P_CLICK] = CLICK_OFF; p[P_CLICK_LVL] = 0.5f; p[P_COUNT_IN] = 0.f;
-    p[P_SCENE_WHEN] = 0.f; p[P_SCENE_GLIDE] = 0.f; p[P_CAP_BARS] = 1.f; p[P_AUTOSAVE] = 1.f;
+    p[P_SCENE_WHEN] = 0.f; p[P_SCENE_GLIDE] = 0.f; p[P_CAP_BARS] = 1.f; p[P_AUTOSAVE] = 1.f; p[P_WAIT] = 0.f;
     /* multichannel off; when it's on: the mix and the tracks, a shared input, and per track 1-2 ... 7-8 */
     p[P_MC] = 0.f; p[P_MC_OUT] = MC_OUT_MIX_TRACKS; p[P_MC_IN] = MC_IN_SHARED;
     for (int k = 0; k < CD_TRACKS; k++) p[P_TRK_IN1 + k] = (float)(MC_SRC_PAIR1 + k);
@@ -532,10 +532,12 @@ int eng_heard(Engine *e, double t, double *pos16, double *bpm, int *running, int
 
 void eng_midi_clock(Engine *e, uint8_t msg, double t) { ev_push(e, msg, t, 0, 0); }
 
+static void later_off(Later *l, int what) { __atomic_fetch_and(&l->on, ~(1u << what), __ATOMIC_ACQ_REL); }
+
 static void do_clear(Engine *e, Track *t)
 {
     edited(e, t);
-    t->playing = 0; t->overdub = 0; t->rec_state = ST_IDLE;
+    t->playing = 0; t->overdub = 0; t->rec_state = ST_IDLE; later_off(&t->later, LT_PLAY);
     t->len = 0; t->rec_pos = 0; t->pos = 0;
     t->play_g = 0; t->clear_pending = 0; t->decay_armed = 0; t->xleft = 0;
     t->version++;
@@ -543,7 +545,7 @@ static void do_clear(Engine *e, Track *t)
 
 static void start_rec(Engine *e, Track *t, double phase0, int sync, int first)
 {
-    t->playing = 0; t->overdub = 0; t->clear_pending = 0; t->undo_stale = 1;
+    t->playing = 0; t->overdub = 0; t->clear_pending = 0; t->undo_stale = 1; later_off(&t->later, LT_PLAY);
     t->rec_pos = 0; t->len = 0; t->rec_state = ST_REC; t->play_g = 0; t->decay_armed = 0;
     t->rec_sync = sync; t->rec_first = first; t->stop_cyc = 0; t->stop_len = 0;
     t->phase0 = phase0; t->synced = 0; t->xleft = 0; t->counting = 0; t->st.on = 0;
@@ -640,6 +642,17 @@ static void recount(Engine *e)
     }
 }
 
+static void play_flip(Track *t)
+{
+    if (t->rec_state == ST_REC || t->len <= 0 || t->clear_pending) return;
+    t->playing = !t->playing;
+    if (!t->playing) t->overdub = 0;
+    else if (t->play_g <= 0.f) {
+        int ls, le, xf; loop_region(t->len, t->p, &ls, &le, &xf);
+        t->pos = t->p[P_REVERSE] > 0.5f ? le - xf - 1 : ls; t->snap = 1;
+    }
+}
+
 static void handle_cmds(Engine *e, Track *t)
 {
     int c = __atomic_exchange_n(&t->cmd, 0, __ATOMIC_ACQ_REL);
@@ -666,14 +679,7 @@ static void handle_cmds(Engine *e, Track *t)
         }
     }
     if (t->clear_pending) return;
-    if ((c & CMD_PLAY) && t->rec_state != ST_REC && t->len > 0) {
-        t->playing = !t->playing;
-        if (!t->playing) t->overdub = 0;
-        else if (t->play_g <= 0.f) {
-            int ls, le, xf; loop_region(t->len, t->p, &ls, &le, &xf);
-            t->pos = t->p[P_REVERSE] > 0.5f ? le - xf - 1 : ls; t->snap = 1;
-        }
-    }
+    if (c & CMD_PLAY) play_flip(t);
     if ((c & CMD_ODUB) && t->rec_state != ST_REC && t->len > 0 && !e->busy) {
         if (t->overdub) t->overdub = 0;
         else {
@@ -1681,6 +1687,40 @@ static const float *fx_moved(const float *p, float *m, const MoveState *mv, doub
     return m;
 }
 
+/* Buttons wait: what was pressed goes in on the frame its beat or bar starts, or at once when there is no longer
+ * anything to wait for. The block that would run past that frame ends there: how long it may be */
+static const int LT_PARAM[LT_N] = { -1, P_MUTE, P_REVERSE, P_FX_SEND, P_VERB_SEND, P_SC_MODE };
+double eng_wait_bars(const float *p)
+{
+    int w = (int)(p[P_WAIT] + 0.5f), beats = (int)p[P_BEATS];
+    return w <= 0 ? 0 : w == 1 ? 1.0 / (beats < 1 ? 1 : beats) : (double)(1 << (w > 4 ? 2 : w - 2));
+}
+
+static int later_step(Engine *e, float *p, int n)
+{
+    const Transport *tr = &e->tr;
+    double u = eng_wait_bars(p), at = tr->phase, was = e->lt_was;
+    int any = e->later.on != 0, go = u <= 0 || !tr->running || tr->rate <= 0;
+    for (int k = 0; k < CD_TRACKS; k++) any |= e->trk[k].later.on != 0;
+    /* a line gone by since the last block, or the bars started again */
+    if (!go && u == e->lt_u) go = floor(at / u + 1e-9) > floor(was / u + 1e-9) || at < was - 0.25;
+    e->lt_was = at; e->lt_u = u;
+    if (!any) return n;
+    if (!go) {
+        double left = ceil(((floor(at / u + 1e-9) + 1) * u - at) / tr->rate - 1e-6);
+        return left < n ? (left < 1 ? 1 : (int)left) : n;
+    }
+    for (int k = 0; k <= CD_TRACKS; k++) {
+        Track *t = k < CD_TRACKS ? &e->trk[k] : NULL;
+        Later *l = t ? &t->later : &e->later;
+        uint32_t on = __atomic_exchange_n(&l->on, 0, __ATOMIC_ACQ_REL);
+        if (!t) { if (on) p[P_MSC_MODE] = e->p[P_MSC_MODE] = l->v[LT_SCATTER]; continue; }
+        for (int i = LT_MUTE; i < LT_N; i++) if (on >> i & 1) t->p[LT_PARAM[i]] = l->v[i];
+        if ((on >> LT_PLAY & 1) && (l->v[LT_PLAY] > 0.5f) != (t->playing != 0)) play_flip(t);
+    }
+    return n;
+}
+
 void eng_render(Engine *e, float *out, int frames) { eng_render_mc(e, out, NULL, frames); }
 
 void eng_render_mc(Engine *e, float *out, float *trk, int frames)
@@ -1748,6 +1788,7 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
                 if (left < n) n = left < 1 ? 1 : (int)left;
             }
         }
+        n = later_step(e, p, n);
         if (e->glide.on) glide_step(e, p, n);
         moves_step(e, p, done, n);
         float fpm[P_COUNT];
@@ -2045,6 +2086,24 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
 /* ---------------------------------------------------------- UI side */
 
 void eng_rec_button(Engine *e, int t) { __atomic_fetch_or(&e->trk[t].cmd, CMD_REC, __ATOMIC_ACQ_REL); }
+int eng_later(Engine *e, int k, int what, float v)
+{
+    Later *l = k < CD_TRACKS ? &e->trk[k].later : &e->later;
+    uint32_t bit = 1u << what;
+    if (__atomic_fetch_and(&l->on, ~bit, __ATOMIC_ACQ_REL) & bit) return 2;
+    if (eng_wait_bars(e->p) <= 0 || !e->tr.running) return 0;
+    if (what == LT_PLAY && (e->trk[k].len <= 0 || e->trk[k].rec_state == ST_REC)) return 0;
+    l->v[what] = what == LT_PLAY ? !e->trk[k].playing : v;
+    __atomic_fetch_or(&l->on, bit, __ATOMIC_ACQ_REL);
+    return 1;
+}
+
+void eng_later_drop(Engine *e, int k, int id)
+{
+    if (id == P_MSC_MODE) later_off(&e->later, LT_SCATTER);
+    for (int i = LT_MUTE; i < LT_N; i++) if (LT_PARAM[i] == id) later_off(&e->trk[k].later, i);
+}
+
 void eng_play_toggle(Engine *e, int t) { __atomic_fetch_or(&e->trk[t].cmd, CMD_PLAY, __ATOMIC_ACQ_REL); }
 
 /* ---- undo stack (UI thread) */
@@ -2387,7 +2446,7 @@ void eng_set_buffer(Engine *e, int ti, const float *st, int frames)
 {
     Track *t = &e->trk[ti];
     if (frames > t->cap) frames = t->cap;
-    t->playing = 0; t->overdub = 0; t->rec_state = ST_IDLE;
+    t->playing = 0; t->overdub = 0; t->rec_state = ST_IDLE; later_off(&t->later, LT_PLAY);
     undo_reset(e, t);
     edited(e, t);
     t->st.on = 0; t->sc.active = 0; t->counting = 0;

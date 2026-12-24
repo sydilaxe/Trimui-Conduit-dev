@@ -64,6 +64,7 @@ typedef enum {
     P_SCENE_GLIDE,             /* ... and glides in over 0 (it doesn't), 1/2, 1, 2, 4, 8, 16 bars (0-6) */
     P_CAP_BARS,                /* capture: the last 1, 2, 4, 8 bars (0-3) */
     P_AUTOSAVE,                /* the app keeps the session as it goes */
+    P_WAIT,                    /* what the buttons switch waits for: nothing (0), the beat, 1, 2, 4 bars (eng_later) */
     /* multichannel (the app routes it, src/route.c; brickio only): on / off,
      * the output layout (RT_OUT_*), the tracks' input (RT_IN_*), and each
      * track's own input (RT_SRC_*: a mono channel or a pair) */
@@ -204,6 +205,13 @@ typedef struct {
     uint32_t rnd;
 } Wear;
 
+/* a switch pressed, waiting for its beat or bar (P_WAIT) */
+enum { LT_PLAY, LT_MUTE, LT_REVERSE, LT_FX, LT_VERB, LT_SCATTER, LT_N };
+typedef struct {
+    volatile uint32_t on;      /* a bit each */
+    volatile float v[LT_N];    /* what it goes to (LT_PLAY: playing or not) */
+} Later;
+
 typedef struct {
     float p[P_TRACK_N];        /* written by UI thread, read by audio thread */
     volatile float bend;       /* live pitch bend in semitones (stick / MIDI), not saved */
@@ -217,6 +225,7 @@ typedef struct {
     volatile int playing;
     volatile int overdub;
     volatile int cmd;          /* pending UI commands */
+    Later later;
     UndoLevel undo[CD_UNDO_LEVELS];   /* UI thread only */
     int undo_n;
     UndoLevel redo[CD_UNDO_LEVELS];   /* steps undone, newest last; a new change drops them */
@@ -374,6 +383,8 @@ typedef struct {
     float clk_ph; int clk_n; long clk_beat; float clk_hz;   /* the metronome (clk_n: frames into a click, -1: none) */
     Scene scene[CD_SCENES];    /* written by the UI [lock] */
     volatile int scene_req, scene_cur;   /* waiting for the bar; the one last brought in (-1: none) */
+    Later later;               /* the master's (LT_SCATTER) */
+    double lt_was, lt_u;       /* where the last block began, and the wait then (bars) */
     Glide glide;
     MoveState fmv;             /* the effects' move */
     float in_lev[CD_TRACKS + 1];   /* the last block's input, each track's (Per track) and the shared one, for Follow */
@@ -428,6 +439,11 @@ int eng_heard(Engine *e, double t, double *pos16, double *bpm, int *running, int
  * output device locked (or before audio starts). */
 void eng_rec_button(Engine *e, int t);    /* idle->rec/armed, rec->stop (on the bar when synced) */
 void eng_play_toggle(Engine *e, int t);
+/* track k's switch (LT_*; LT_PLAY's v is its own, the other of what it does now; LT_SCATTER of CD_TRACKS: the master's) to v on the beat or bar Buttons wait says. 0: there is
+ * nothing to wait for, do it now; 1: it waits; 2: it was waiting, and is called off */
+int eng_later(Engine *e, int k, int what, float v);
+void eng_later_drop(Engine *e, int k, int id);   /* the setting was changed another way meanwhile */
+double eng_wait_bars(const float *p);            /* Buttons wait, in bars (0: off) */
 void eng_overdub_toggle(Engine *e, int t);/* turning it on saves an undo step */
 void eng_erase(Engine *e, int t);         /* stop (with a fade) and empty the track; undoable */
 void eng_clear(Engine *e, int t);         /* [lock] */

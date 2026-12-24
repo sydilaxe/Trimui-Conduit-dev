@@ -179,6 +179,14 @@ once), press A again and it carries on to the end of the bar it's in. Pressed
 just after a bar line (up to 1/16 bar late), it ends on the bar just gone.
 Erase every synced track and the next one sets a new bar.
 
+**Buttons wait** (SYNC → *BAR* → **Buttons**): *Now* (the default), the *Beat*, the *Bar*, *2 bars* or *4 bars*. What you
+switch on the way then goes in on that line, together and to the frame, so you can line up several changes
+and have them land at once: play and stop (a track or all of them), mute, reverse, the FX and reverb sends, scatter and
+the master scatter, from the buttons or a MIDI pad. What is waiting blinks on its track (`>STOP`, `>PLAY`, the mute's M)
+or is named there (`>fx off`); the same press again calls it off. With nothing running to wait for it happens at once.
+Recording (*Rec waits*) and scenes (*Scenes change*) have their own settings; overdub, erase, the sticks and
+settings turned by hand are always at once.
+
 **A set tempo:** SYNC → *TEMPO CLICK* → **Bar** on *Set* takes the bar from **BPM** (START + L2
 taps it in) and *Beats per bar* instead, so every loop, the first one too, is whole bars of it.
 Switched on with loops there, it starts at their tempo. A MIDI clock being followed comes first.

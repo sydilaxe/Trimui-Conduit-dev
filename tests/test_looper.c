@@ -175,6 +175,47 @@ static void test_scenes(void)
     rm(e);
 }
 
+/* Buttons wait: what is pressed goes in on the frame its beat or bar starts */
+static void test_wait(void)
+{
+    enum { BAR = 48000, N = BAR * 5 };
+    Engine *e = mk(5); e->p[P_TEMPO_ON] = 1; e->p[P_TEMPO] = 240; Track *t = &e->trk[0], *u = &e->trk[1];
+    T(eng_later(e, 0, LT_MUTE, 1) == 0, "wait: off, nothing waits");
+    e->p[P_WAIT] = 2; T(eng_later(e, 0, LT_MUTE, 1) == 0, "wait: no bar yet, nothing to wait for");
+    float *dc = malloc(BAR * 8), *out = malloc(N * 8); for (int i = 0; i < 2 * BAR; i++) dc[i] = 0.25f;
+    eng_set_buffer(e, 0, dc, BAR); eng_set_buffer(e, 1, dc, BAR); free(dc); t->playing = 1; u->p[P_VOLUME] = 0;
+    run(e, 9 * B, NULL); T(e->tr.running && eng_wait_bars(e->p) == 1, "wait: for the bar");
+    /* stopped: whole till the bar, gone right after it, wherever the blocks fall */
+    double ph = e->tr.phase; int to = (int)lround((floor(ph) + 1 - ph) / e->tr.rate);
+    T(eng_later(e, 0, LT_PLAY, 0) == 1 && t->playing, "wait: a stop waits"); run(e, to + 4 * B, out);
+    int last = 0; for (int i = 0; i < to + 4 * B; i++) if (fabsf(out[2 * i] - out[0]) < 1e-3f * fabsf(out[0])) last = i;
+    printf("     the bar at %d, whole till %d\n", to, last);
+    T(!t->playing && abs(last - to) <= 4 && fabsf(out[2 * (to + 3 * B)]) < 1e-6f, "wait: it stops on the bar's own frame");
+    T(!t->later.on, "wait: ... once");
+    /* pressed twice: called off */
+    T(eng_later(e, 0, LT_PLAY, 0) == 1 && eng_later(e, 0, LT_PLAY, 0) == 2, "wait: a second press calls it off"); run(e, BAR + B, NULL); T(!t->playing, "wait: ... and it stays stopped");
+    /* several at once, a track's and the master's */
+    eng_later(e, 0, LT_PLAY, 0); eng_later(e, 0, LT_REVERSE, 1); eng_later(e, 0, LT_FX, 0); eng_later(e, 1, LT_MUTE, 1); eng_later(e, CD_TRACKS, LT_SCATTER, SC_REVERSE);
+    run(e, B, NULL); T(!t->playing && t->p[P_REVERSE] == 0 && e->p[P_MSC_MODE] == SC_OFF, "wait: several wait together"); run(e, BAR + B, NULL);
+    T(t->playing && t->p[P_REVERSE] == 1 && t->p[P_FX_SEND] == 0 && u->p[P_MUTE] == 1 && e->p[P_MSC_MODE] == SC_REVERSE, "wait: ... and come in together");
+    e->p[P_MSC_MODE] = 0; t->p[P_REVERSE] = 0;
+    /* each length, on its own line */
+    int ok = 1; static const double len[] = { 0, 0.25, 1, 2, 4 };
+    for (int w = 1; w <= 4; w++) {
+        e->p[P_WAIT] = w; ok &= eng_wait_bars(e->p) == len[w];
+        run(e, 7 * B, NULL); float want = !t->p[P_MUTE]; double line = (floor(e->tr.phase / len[w] + 1e-9) + 1) * len[w], before = e->tr.phase;
+        ok &= eng_later(e, 0, LT_MUTE, want) == 1;
+        while (t->p[P_MUTE] != want && e->tr.phase < line + 1) { before = e->tr.phase; run(e, B, NULL); }
+        ok &= before <= line + 1e-9 && e->tr.phase >= line && e->tr.phase - line <= B * e->tr.rate + 1e-9;
+    }
+    T(ok, "wait: the beat, 1, 2 and 4 bars, each on its line");
+    /* turned by hand meanwhile, stopped, switched off, erased */
+    e->p[P_WAIT] = 4; eng_later(e, 0, LT_FX, 1); t->p[P_FX_SEND] = 0.5f; eng_later_drop(e, 0, P_FX_SEND); run(e, 5 * BAR, NULL); T(t->p[P_FX_SEND] == 0.5f, "wait: a setting changed by hand stays");
+    float m = t->p[P_MUTE]; eng_later(e, 0, LT_MUTE, !m); e->p[P_WAIT] = 0; run(e, B, NULL); T(t->p[P_MUTE] == !m, "wait: switched off, what waited is done");
+    e->p[P_WAIT] = 4; t->playing = 1; eng_later(e, 0, LT_PLAY, 0); eng_erase(e, 0); run(e, 4 * B, NULL); T(!t->later.on && !t->len, "wait: an erased track waits for nothing");
+    free(out); rm(e);
+}
+
 /* a window is a part of the bars: a quarter of four is a bar, and is still on it many bars later */
 static void test_window(void)
 {
@@ -371,7 +412,7 @@ static void test_session(void)
 
 int main(void)
 {
-    test_redo(); test_multiply(); test_copy_swap(); test_capture(); test_scenes(); test_window(); test_tempo();
+    test_redo(); test_multiply(); test_copy_swap(); test_capture(); test_scenes(); test_wait(); test_window(); test_tempo();
     test_stretch(); test_eq(); test_glue(); test_mix(); test_leftovers(); test_session();
     printf("\n%d failed\n", fails);
     return fails != 0;
