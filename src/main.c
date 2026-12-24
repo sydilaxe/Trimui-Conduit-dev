@@ -100,6 +100,7 @@ static const char *const L_OUTCH[] = { "Stereo", "Mono" };
 static const char *const L_TEMPO[] = { "First loop sets the bar", "Set tempo" };
 static const char *const L_CLICK[] = { "Off", "While recording", "Always" };
 static const char *const L_COUNT[] = { "Off", "1 bar", "2 bars" };
+static const char *const L_WAIT[] = { "At once", "For the beat", "For the bar", "For 2 bars", "For 4 bars" };
 static const char *const L_WHEN[] = { "On the next bar", "At once" };
 static const char *const L_GLIDE[] = { "Off (all at once)", "Over 1/2 bar", "Over 1 bar", "Over 2 bars", "Over 4 bars", "Over 8 bars", "Over 16 bars" };
 static const char *const L_MVTO[MV_TARGETS] = { "Nothing", "Volume", "Pan", "Pitch", "Window", "Track filter", "Resonance", "EQ low", "EQ mid", "EQ high",
@@ -226,6 +227,7 @@ static const ParamDesc PD[P_COUNT] = {
     [P_MSC_FB]     = { "Master feedback", 0, 0.95f, 0.05f, 0.25f, K_PCT, 0 },
     [P_MSC_FREEZE] = { "Master freeze", 0, 1, 1, 1, K_ENUM, L_ONOFF },
     [P_CLOCK]      = { "Sync to", 0, 2, 1, 1, K_ENUM, L_CLOCK },
+    [P_WAIT]       = { "Buttons wait", 0, 4, 1, 1, K_ENUM, L_WAIT },
     [P_REC_WAIT]   = { "Rec waits for bar", 0, 1, 1, 1, K_ENUM, L_ONOFF },
     [P_BEATS]      = { "Beats per bar", 1, 16, 1, 4, K_INT, 0 },
     [P_CLOCK_OFS]  = { "Clock offset", -100, 100, 1, 10, K_MS, 0 },
@@ -266,7 +268,7 @@ static const char *const PKEY[P_COUNT] = {
     [P_MSC_TRIG] = "master_scatter_picks", [P_MSC_HITS] = "master_scatter_hits", [P_MSC_STEPS] = "master_scatter_steps",
     [P_MSC_ROT] = "master_scatter_rotate", [P_MSC_EVOLVE] = "master_scatter_evolve", [P_MSC_ATTACK] = "master_scatter_attack_ms",
     [P_MSC_FB] = "master_scatter_feedback", [P_MSC_FREEZE] = "master_scatter_freeze", [P_CLOCK] = "sync_to",
-    [P_REC_WAIT] = "rec_wait", [P_BEATS] = "beats_per_bar", [P_CLOCK_OFS] = "clock_offset_ms",
+    [P_REC_WAIT] = "rec_wait", [P_WAIT] = "buttons_wait", [P_BEATS] = "beats_per_bar", [P_CLOCK_OFS] = "clock_offset_ms",
     [P_CLOCK_START] = "midi_start_stop", [P_CLOCK_OUT] = "midi_clock_send",
     [P_START_OUT] = "midi_start_out", [P_IN_DIV] = "midi_in_div", [P_OUT_DIV] = "midi_out_div",
     [P_STRETCH] = "stretch", [P_EQ_LOW] = "eq_low", [P_EQ_MID] = "eq_mid", [P_EQ_HIGH] = "eq_high",
@@ -322,7 +324,7 @@ static const int GRID[PG_N][64] = {
     [PG_MIX] = { GCOL(GT_SCENES), ROW_SCENE1, ROW_SCENE1 - 1, ROW_SCENE1 - 2, ROW_SCENE4,
                  GCOL(GT_GLUE), P_GLUE, GPAIR, P_GLUE_ATT, P_GLUE_REL,
                  GCOL(GT_KEEP), GPAIR, P_SCENE_WHEN, P_SCENE_GLIDE, P_CAP_BARS, P_AUTOSAVE, ROW_END },
-    [PG_SYNC] = { GCOL(GT_CLOCK), GPAIR, P_BEATS, P_REC_WAIT, P_CLOCK_OFS, ROW_TEMPO,
+    [PG_SYNC] = { GCOL(GT_CLOCK), GPAIR, P_BEATS, P_REC_WAIT, GPAIR, P_WAIT, P_CLOCK_OFS, ROW_TEMPO,
                   GCOL(GT_TEMPO), GPAIR, P_TEMPO_ON, P_TEMPO, GPAIR, P_CLICK, P_CLICK_LVL, P_COUNT_IN, GBREAK,
                   GCOL(GT_MIDI), P_CLOCK, GPAIR, P_CLOCK_START, P_IN_DIV, ROW_MIDI_DEV,
                   GCOL(GT_MIDI_OUT), GPAIR, P_CLOCK_OUT, P_START_OUT, P_OUT_DIV, ROW_END },
@@ -595,7 +597,7 @@ static const int PERSIST[] = { P_MASTER, P_MONITOR, P_IN_GAIN, P_IN_CHAN, P_OUT_
                                P_MSC_DIV, P_MSC_AMOUNT, P_MSC_GATE, P_MSC_BARS, P_MSC_TRIG, P_MSC_HITS, P_MSC_STEPS, P_MSC_ROT,
                                P_MSC_EVOLVE, P_MSC_ATTACK, P_MSC_FB,
                                P_GLUE, P_GLUE_ATT, P_GLUE_REL, P_TEMPO_ON, P_TEMPO, P_CLICK, P_CLICK_LVL, P_COUNT_IN,
-                               P_SCENE_WHEN, P_SCENE_GLIDE, P_CAP_BARS, P_AUTOSAVE };
+                               P_SCENE_WHEN, P_SCENE_GLIDE, P_CAP_BARS, P_AUTOSAVE, P_WAIT };
 /* the old multichannel settings: read from conduit.cfg (no longer written), into routing.txt once (route_load) */
 static const int LEGACY[] = { P_MC, P_MC_OUT, P_MC_IN, P_TRK_IN1, P_TRK_IN2, P_TRK_IN3, P_TRK_IN4 };
 static int legacy_seen;
@@ -1230,13 +1232,47 @@ static void load_file(int i)
     toast(0, "Track %d: %s (%.1fs)", G.sel + 1, G.files[i], n / (double)CD_SR);
 }
 
+static const char *wait_text(void)
+{
+    static const char *const w[] = { "now", "on the next beat", "on the next bar", "with the next 2 bars", "with the next 4 bars" };
+    return w[(int)G.eng.p[P_WAIT]];
+}
+
+/* a switch pressed: *p to v, now or when Buttons wait says (k CD_TRACKS: the master's). 0: it was done at once */
+static int switch_to(int k, int what, float *p, float v, const char *name)
+{
+    int r = eng_later(&G.eng, k, what, v);
+    if (!r) { *p = v; return 0; }
+    char who[24] = "Master"; if (k < CD_TRACKS) snprintf(who, sizeof who, "Track %d", k + 1);
+    if (r == 2) toast(0, "%s %s: stays %s", who, name, *p > 0.f ? "on" : "off");
+    else toast(0, "%s %s %s: %s", who, name, v > 0.f ? "on" : "off", wait_text());
+    return r;
+}
+
+static void play_press(int k)
+{
+    int r = eng_later(&G.eng, k, LT_PLAY, 0);
+    if (!r) eng_play_toggle(&G.eng, k);
+    else if (r == 2) toast(0, "Track %d %s", k + 1, trk(k)->playing ? "plays on" : "stays stopped");
+    else toast(0, "Track %d %s: %s", k + 1, trk(k)->playing ? "stops" : "plays", wait_text());
+}
+
 static void play_all(void)
 {
-    int any = 0;
+    int any = 0, all[CD_TRACKS], n = 0, waiting = 0, r = 0;
     for (int k = 0; k < CD_TRACKS; k++) any |= trk(k)->playing;
     for (int k = 0; k < CD_TRACKS; k++)
-        if (trk(k)->len > 0 && trk(k)->rec_state != ST_REC && trk(k)->playing == any) eng_play_toggle(&G.eng, k);
-    toast(0, any ? "All tracks stopped" : "All tracks playing");
+        if (trk(k)->len > 0 && trk(k)->rec_state != ST_REC && trk(k)->playing == any) {
+            all[n++] = k; waiting += trk(k)->later.on >> LT_PLAY & 1;
+        }
+    for (int i = 0; i < n; i++) {
+        if (waiting && waiting < n && (trk(all[i])->later.on >> LT_PLAY & 1)) { r = 1; continue; }   /* one of them waits already */
+        int l = eng_later(&G.eng, all[i], LT_PLAY, 0);
+        if (l) r = l; else eng_play_toggle(&G.eng, all[i]);
+    }
+    if (r == 2) toast(0, any ? "All tracks play on" : "All tracks stay stopped");
+    else if (r) toast(0, "All tracks %s: %s", any ? "stop" : "play", wait_text());
+    else toast(0, any ? "All tracks stopped" : "All tracks playing");
 }
 
 static void undid(int k, int u, int left, int redo)
@@ -1589,7 +1625,7 @@ static void do_action(int act, int k)
     Track *t = trk(k);
     switch (act) {
     case ACT_REC: eng_rec_button(&G.eng, k); break;
-    case ACT_PLAY: eng_play_toggle(&G.eng, k); break;
+    case ACT_PLAY: play_press(k); break;
     case ACT_DUB: eng_overdub_toggle(&G.eng, k); break;
     case ACT_ERASE:
         if (t->len > 0 || t->rec_state != ST_IDLE) { eng_erase(&G.eng, k); toast(0, "Track %d erased", k + 1); }
@@ -1606,8 +1642,11 @@ static void do_action(int act, int k)
     case ACT_SCENE_NEXT: scene_step(1); break;
     case ACT_SCENE: scene_recall(k); break;
     case ACT_SCENE_SET: scene_store(k); break;
-    case ACT_REVERSE: t->p[P_REVERSE] = t->p[P_REVERSE] > 0.5f ? 0.f : 1.f; break;
-    case ACT_MUTE: t->p[P_MUTE] = t->p[P_MUTE] > 0.5f ? 0.f : 1.f; toast(0, "Track %d %s", k + 1, t->p[P_MUTE] > 0.5f ? "muted" : "unmuted"); break;
+    case ACT_REVERSE: switch_to(k, LT_REVERSE, &t->p[P_REVERSE], t->p[P_REVERSE] > 0.5f ? 0.f : 1.f, "reverse"); break;
+    case ACT_MUTE:
+        if (switch_to(k, LT_MUTE, &t->p[P_MUTE], t->p[P_MUTE] > 0.5f ? 0.f : 1.f, "mute")) break;
+        toast(0, "Track %d %s", k + 1, t->p[P_MUTE] > 0.5f ? "muted" : "unmuted");
+        break;
     case ACT_NEXT: G.sel = (G.sel + 1) % CD_TRACKS; break;
     case ACT_PREV: G.sel = (G.sel + CD_TRACKS - 1) % CD_TRACKS; break;
     case ACT_SEL: G.sel = k; break;
@@ -1616,20 +1655,20 @@ static void do_action(int act, int k)
     case ACT_RESAMPLE: resample(k); break;
     case ACT_PLAY_ALL: play_all(); break;
     case ACT_FX:
-        if (t->p[P_FX_SEND] > 0.f) { G.send_mem[k] = t->p[P_FX_SEND]; t->p[P_FX_SEND] = 0.f; }
-        else t->p[P_FX_SEND] = G.send_mem[k] > 0.f ? G.send_mem[k] : 1.f;
+        if (t->p[P_FX_SEND] > 0.f) G.send_mem[k] = t->p[P_FX_SEND];
+        if (switch_to(k, LT_FX, &t->p[P_FX_SEND], t->p[P_FX_SEND] > 0.f ? 0.f : G.send_mem[k] > 0.f ? G.send_mem[k] : 1.f, "FX send")) break;
         toast(0, "Track %d FX send %s", k + 1, t->p[P_FX_SEND] > 0.f ? "on" : "off (dry)");
         break;
     case ACT_XY: xy_toggle(); break;
     case ACT_SCATTER:
-        if (t->p[P_SC_MODE] >= 0.5f) { G.sc_mem[k] = t->p[P_SC_MODE]; t->p[P_SC_MODE] = SC_OFF; }
-        else t->p[P_SC_MODE] = G.sc_mem[k] >= 0.5f ? G.sc_mem[k] : SC_SCATTER;
+        if (t->p[P_SC_MODE] >= 0.5f) G.sc_mem[k] = t->p[P_SC_MODE];
+        if (switch_to(k, LT_SCATTER, &t->p[P_SC_MODE], t->p[P_SC_MODE] >= 0.5f ? SC_OFF : G.sc_mem[k] >= 0.5f ? G.sc_mem[k] : SC_SCATTER, "scatter")) break;
         toast(0, "Track %d scatter: %s", k + 1, L_SCAT[(int)t->p[P_SC_MODE]]);
         break;
     case ACT_MSC: {
         float *m = &G.eng.p[P_MSC_MODE];
-        if (*m >= 0.5f) { G.msc_mem = *m; *m = SC_OFF; }
-        else *m = G.msc_mem >= 0.5f ? G.msc_mem : SC_SCATTER;
+        if (*m >= 0.5f) G.msc_mem = *m;
+        if (switch_to(CD_TRACKS, LT_SCATTER, m, *m >= 0.5f ? SC_OFF : G.msc_mem >= 0.5f ? G.msc_mem : SC_SCATTER, "scatter")) break;
         toast(0, "Master scatter: %s%s", L_SCAT[(int)*m], *m >= 0.5f && !G.eng.tr.running ? "  (waits for the bar)" : "");
         break;
     }
@@ -1647,8 +1686,8 @@ static void do_action(int act, int k)
         toast(0, "Track %d scatter: variation %d", k + 1, (int)t->p[P_SC_VAR]);
         break;
     case ACT_VERB:
-        if (t->p[P_VERB_SEND] > 0.f) { G.verb_mem[k] = t->p[P_VERB_SEND]; t->p[P_VERB_SEND] = 0.f; }
-        else t->p[P_VERB_SEND] = G.verb_mem[k] > 0.f ? G.verb_mem[k] : 0.5f;
+        if (t->p[P_VERB_SEND] > 0.f) G.verb_mem[k] = t->p[P_VERB_SEND];
+        if (switch_to(k, LT_VERB, &t->p[P_VERB_SEND], t->p[P_VERB_SEND] > 0.f ? 0.f : G.verb_mem[k] > 0.f ? G.verb_mem[k] : 0.5f, "reverb send")) break;
         toast(0, "Track %d reverb send %s", k + 1, t->p[P_VERB_SEND] > 0.f ? "on" : "off");
         break;
     }
@@ -1684,7 +1723,7 @@ static void live_set(int what, int k, float v)   /* v 0..1 (bend: 0.5 = none) */
         t->bend = fabsf(d) < 0.01f ? 0.f : d * 24.f;
         break;
     }
-    case LIVE_DIR: t->p[P_REVERSE] = v < 0.5f ? 1.f : 0.f; break;
+    case LIVE_DIR: eng_later_drop(&G.eng, k, P_REVERSE); t->p[P_REVERSE] = v < 0.5f ? 1.f : 0.f; break;
     case LIVE_MIX_X: case LIVE_MIX_Y:
         if (what == LIVE_MIX_X) G.xy_x = v * 2 - 1; else G.xy_y = v * 2 - 1;
         if (!G.xy_on) xy_toggle();
@@ -1701,6 +1740,7 @@ static void set_param(int id, int k, float v)
     if (id == P_LOOP_START && v > p[P_LOOP_END] - 0.001f) v = p[P_LOOP_END] - 0.001f;
     if (id == P_LOOP_END && v < p[P_LOOP_START] + 0.001f) v = p[P_LOOP_START] + 0.001f;
     p[id] = v < PD[id].min ? PD[id].min : v;
+    eng_later_drop(&G.eng, k, id);   /* by hand now: not again on the bar */
 }
 
 /* ------------------------------------------------------------- MIDI */
@@ -1818,7 +1858,7 @@ static void sticks_tick(void)
                 float s = t->p[P_LOOP_START], z = t->p[P_LOOP_END] - s;
                 win_set(t, s, f < 0 ? z * 2 : z / 2);
                 toast(0, "Track %d window: %.1f%% of the track", G.sel + 1, (t->p[P_LOOP_END] - t->p[P_LOOP_START]) * 100);
-            } else t->p[P_REVERSE] = f < 0 ? 1.f : 0.f;
+            } else { eng_later_drop(&G.eng, G.sel, P_REVERSE); t->p[P_REVERSE] = f < 0 ? 1.f : 0.f; }
         }
         if (f) G.flick[ax] = 1;
         else if (fabsf(v) < 0.3f) G.flick[ax] = 0;
@@ -2843,6 +2883,7 @@ static const char *track_state(int k, Uint32 *c)
     Uint32 now = SDL_GetTicks();
     if (t->rec_state == ST_REC) { *c = C_REC; return t->stop_cyc > 0 ? "REC>|" : "REC"; }
     if (t->rec_state == ST_ARMED) { *c = (now / 300) & 1 ? C_REC : C_DIM; return "ARMED"; }
+    if (t->later.on >> LT_PLAY & 1) { *c = (now / 300) & 1 ? C_PLAY : C_DIM; return t->playing ? ">STOP" : ">PLAY"; }
     if (t->overdub) { *c = C_DUB; return "DUB"; }
     if (t->playing && eng_track_synced(&G.eng, k) && !G.eng.tr.running) { *c = C_ACCENT; return "WAIT"; }
     if (t->playing) { *c = C_PLAY; return t->p[P_MUTE] > 0.5f ? "MUTE" : "PLAY"; }
@@ -3029,7 +3070,7 @@ static void draw_lane(int k)
     int rcx = 54, rcy = y + LANE_H / 2 + 6, rr = 24, lr = 9;
     lamp_ring(rcx, rcy, rr, 20, frac, sc, lit && (t->playing || t->rec_state == ST_REC));
     lamp(rcx, rcy, lr, sc, lit);
-    if (t->p[P_MUTE] > 0.5f) stamp_ink(72, y + 4, 0xc0140c, 0.9f, 0, "M");
+    if ((t->p[P_MUTE] > 0.5f) != ((t->later.on >> LT_MUTE & 1) && (SDL_GetTicks() / 300 & 1))) stamp_ink(72, y + 4, 0xc0140c, 0.9f, 0, "M");
     if (G.xy_on) {
         /* the X/Y mix's gain for this track */
         int bh = LANE_H - 8, gh = (int)(bh * t->xy + 0.5f);
@@ -3099,6 +3140,10 @@ static void draw_lane(int k)
                 size_t fl = strlen(fx);
                 snprintf(fx + fl, sizeof fx - fl, "%s %s  ", sn[(int)t->p[P_SC_MODE]], L_SCDIV_SHORT[(int)t->p[P_SC_DIV]]);
             }
+            /* what waits for the bar (the mute's M and PLAY blink) */
+            static const struct { int what; const char *s; } lt[] = { { LT_REVERSE, "rev" }, { LT_FX, "fx" }, { LT_VERB, "reverb" }, { LT_SCATTER, "scatter" } };
+            for (int i = 0; i < 4; i++)
+                if (t->later.on >> lt[i].what & 1) { size_t fl = strlen(fx); snprintf(fx + fl, sizeof fx - fl, ">%s %s  ", lt[i].s, t->later.v[lt[i].what] > 0.f ? "on" : "off"); }
             snprintf(info, sizeof info, "%s%s  %s%s%svol %.0f%%  %s", len, eng_track_synced(&G.eng, k) ? "" : " free",
                      t->p[P_REVERSE] > 0.5f ? "rev " : "", t->bend != 0.f ? "bend " : "", fx, t->p[P_VOLUME] * 100, pn);
         }
@@ -3201,7 +3246,7 @@ static void grid_name(int id, char *o, size_t sz)
         { P_AUTOPLAY, "Auto loop" }, { P_IN_FX_SEND, "FX" }, { P_IN_VERB_SEND, "Reverb" }, { P_IN_PRINT, "Record" },
         { P_MASTER, "Master" }, { P_SAVE_FMT, "Save as" }, { P_IN_CHAN, "Channels" }, { P_OUT_MONO, "Output" }, { P_BEATS, "Beats" }, { P_CLOCK_OFS, "Offset" },
         { P_CLOCK_START, "Start in" }, { P_CLOCK_OUT, "Clock out" }, { P_START_OUT, "Start out" },
-        { P_IN_DIV, "Ratio" }, { P_OUT_DIV, "Ratio" }, { P_REC_WAIT, "Rec waits" }, { P_SC_ROT, "Rotate" }, { P_SYNC, "Length" },
+        { P_IN_DIV, "Ratio" }, { P_OUT_DIV, "Ratio" }, { P_REC_WAIT, "Rec waits" }, { P_WAIT, "Buttons" }, { P_SC_ROT, "Rotate" }, { P_SYNC, "Length" },
         { P_FX_SEND, "FX" }, { P_VERB_SEND, "Reverb" },
         { P_SC_MODE, "Mode" }, { P_MSC_MODE, "Mode" }, { P_SC_DIV, "Slice" }, { P_MSC_DIV, "Slice" },
         { P_SC_TRIG, "Picks" }, { P_MSC_TRIG, "Picks" }, { P_SC_BARS, "Length" }, { P_MSC_BARS, "Length" },
@@ -3261,6 +3306,7 @@ static const char *const *grid_segs(int id, int *n)
     case P_TEMPO_ON: { static const char *const c[] = { "Loop", "Set" }; *n = 2; return c; }
     case P_CLICK: { static const char *const c[] = { "Off", "Rec", "On" }; *n = 3; return c; }
     case P_COUNT_IN: { static const char *const c[] = { "Off", "1 bar", "2 bars" }; *n = 3; return c; }
+    case P_WAIT: { static const char *const c[] = { "Now", "Beat", "Bar", "2 bars", "4 bars" }; *n = 5; return c; }
     case P_SCENE_WHEN: { static const char *const c[] = { "Bar", "Now" }; *n = 2; return c; }
     case P_CAP_BARS: *n = 4; return bars;
     case P_AUTOSAVE: { static const char *const c[] = { "Off", "On", "Reopen" }; *n = 3; return c; }
@@ -4113,6 +4159,15 @@ static int selftest(const char *shot_dir)
         CHECK(e->scene_cur == 1 && t2->p[P_VOLUME] < 0.95f && t2->p[P_VOLUME] > 0.31f, "Scenes glide: scene 2 is on its way in");
         { Uint32 t0 = SDL_GetTicks(); while (e->glide.on && SDL_GetTicks() - t0 < 4000) WAITMS(5); }
         CHECK(t2->p[P_VOLUME] == 0.3f, "... and there"); e->p[P_SCENE_GLIDE] = 0; t2->p[P_VOLUME] = 1.f;
+        /* Buttons wait: a stop and a mute on the bar, a second press calls it off */
+        e->p[P_WAIT] = 2; G.sel = 1; t2->p[P_MUTE] = 0; { int was = t2->playing; double ph = e->tr.phase;
+        while (e->tr.phase - floor(e->tr.phase) > 0.5 && e->tr.phase < ph + 2) WAITMS(5);   /* (time to press before the next one) */
+        set_held(A_SEL, 1); set_held(A_L2, 1); set_held(A_L2, 0); set_held(A_SEL, 0); set_held(A_B, 1); set_held(A_B, 0);
+        CHECK(t2->later.on == (1u << LT_PLAY | 1u << LT_MUTE) && t2->p[P_MUTE] == 0 && t2->playing == was, "Buttons wait: B and SELECT + L2 wait for the bar");
+        WAITMS(20); SHOT("shot_wait"); set_held(A_B, 1); set_held(A_B, 0); CHECK(!(t2->later.on >> LT_PLAY & 1), "... B again calls it off");
+        { Uint32 t0 = SDL_GetTicks(); while (t2->later.on && SDL_GetTicks() - t0 < 5000) WAITMS(5); }
+        CHECK(t2->p[P_MUTE] == 1 && t2->playing == was, "... and only the mute comes in"); }
+        e->p[P_WAIT] = 0; t2->p[P_MUTE] = 0;
         /* a move, set from the pop-up as it would be */
         G.sel = 1; G.pop = 1; G.page = PG_TRACK; G.sel_row[PG_TRACK] = 0;
         while (PAGE_ROWS[PG_TRACK][G.sel_row[PG_TRACK]] != P_MV1_TO) move_sel(1);
