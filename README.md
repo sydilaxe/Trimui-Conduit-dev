@@ -846,10 +846,11 @@ The manual's words are in `docs/manual/`. Its pictures, and the settings with th
 from the app as it is built, and `make manual` stops when a setting or a button isn't explained.
 
 On every push, CI (`.github/workflows/build.yml`) builds the packages and the manual, checks them,
-and runs the unit and end-to-end tests. To release, push a `v*` tag (or create a release
+and runs the unit and end-to-end tests. To release, set the new version in `CONDUIT_VERSION`
+(`src/main.c` and `src/update.h`) and in the README's **Latest release** line, merge that, then push a `v*` tag (or create a release
 on the website, or run the workflow by hand with a tag): the package and the
-manual are built as the tag's version and published with `.github/release-notes.md`. Keep the README's
-**Latest release** line at the version in `src/main.c`; CI checks it.
+manual are built as the tag's version and published with `.github/release-notes.md`. CI fails when
+the tag isn't the source's version, when the README's line differs from it, or when it is behind the newest tag.
 
 The updater (`src/update.c`, `src/net.c`, the same as Columbia Street's and Jaffedrone's)
 reaches GitHub over HTTPS with [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 3.6.7, which
