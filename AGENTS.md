@@ -30,6 +30,9 @@ Whole takes (multiply, copy, capture, a session's) are made aside as a `Take`, w
 read a take from any thread but the UI's, and check `Track.edit` (a new number whenever the take changes). Freed
 buffers go through `bury`, never `free` under the audio lock. Anything added to a track's or the mix's sound goes in
 `eng_mix_render` as well as `eng_render_mc`.
+`eng_render_mc` is a short list of steps over a `Render` (the settings it works with and a block's buffers): `input_read`,
+`input_print`, `tracks_block` (`track_tick`: `rec_tick`, `play_move`, `dub_tick`, `play_read`), the effects, `output_block`.
+A new stage is a function of its own there; call the per-track ones from one place only, so they stay inlined.
 The moves (`src/motion.c`) never write a setting: `prep` (a track) and `fx_moved` (the effects) make a moved copy, and what
 plays reads that (`TC.tp`, `fp`), not `Track.p` or `Engine.p`. A new target goes in `mv_track` or `mv_fx`; if it is heard in
 steps when it changes once a block, smooth it where it's used. With the moves off, the sound must stay sample-identical.
