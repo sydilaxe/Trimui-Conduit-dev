@@ -327,6 +327,7 @@ void draw_grid(int x0, int w, int y0, int y1);
 
 /* src/screen.c */
 void draw(void);
+void draw_loading(void); /* the first thing on the screen, until everything is up */
 void update_input(int a);
 void update_watch(Uint32 now);
 

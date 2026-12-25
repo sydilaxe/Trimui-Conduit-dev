@@ -86,6 +86,7 @@ int main(int argc, char **argv)
     /* MustardOS: the screen can stay dark once the window is up; mux_launch.sh points this at wake_screen.sh */
     { const char *wake = getenv("CONDUIT_SCREEN_WAKE");
       if (wake && *wake) { char cmd[600]; snprintf(cmd, sizeof cmd, "'%s' >/dev/null 2>&1 &", wake); if (system(cmd)) {} } }
+    draw_loading();
     make_lamps();
     make_knob();
     make_bg();

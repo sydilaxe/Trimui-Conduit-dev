@@ -722,3 +722,14 @@ void row_info(int id, char *v, size_t sz, int maxch)
                   e->in_ratio * CD_SR / 1000.0, SDL_GetNumAudioDevices(1), (unsigned)e->overruns, (unsigned)e->underruns, G.last_raw_btn,
                   G.midi_last[0] ? G.midi_last : "no MIDI yet");
 }
+
+/* the loading screen: shown once, before the sound, the pads and the last session are there */
+void draw_loading(void)
+{
+    col(C_BG, 255);
+    SDL_RenderClear(G.ren);
+    fill(354, 330, 12, 72, C_ACCENT, 255);
+    text(386, 330, C_TEXT, 3.f, "CONDUIT");
+    text((SW - 10 * FONT_CW) / 2, 470, C_DIM, 1.f, "LOADING...");
+    SDL_RenderPresent(G.ren);
+}
