@@ -1904,99 +1904,153 @@ static void move_sel(int dir)
     G.del_confirm = 0;
 }
 
-static void press(int a)
+/* SELECT held, and another */
+static void press_select(int a)
 {
     Uint32 now = SDL_GetTicks();
-    if (now > G.confirm_until) { G.del_confirm = 0; G.clear_confirm = 0; }
-    if (a == A_L2 || a == A_R2 || a == A_START || a == A_SEL) G.trig_used[a] = 0;
-    if (a == A_START || a == A_SEL) G.b_hold = 0;
+    G.trig_used[A_SEL] = 1;   /* a combination: letting SELECT go isn't a tap */
+    switch (a) {
+    case A_START: G.trig_used[A_START] = 1; if (save_all()) name_open(); break;
+    case A_Y: resample(G.sel); break;
+    case A_B: do_undo(G.sel); break;
+    case A_X:
+        if (!G.clear_confirm) { G.clear_confirm = 1; G.confirm_until = now + 2500; toast(1, "Press SELECT+X again to erase track %d", G.sel + 1); }
+        else { do_action(ACT_ERASE, G.sel); G.clear_confirm = 0; }
+        break;
+    case A_A: if (save_track(G.sel)) name_open(); break;
+    case A_L2: G.trig_used[A_L2] = 1; do_action(ACT_MUTE, G.sel); break;
+    case A_R2: G.trig_used[A_R2] = 1; play_all(); break;
+    case A_UP: do_action(ACT_FX, G.sel); break;
+    case A_DOWN: do_action(ACT_VERB, G.sel); break;
+    case A_RIGHT: xy_toggle(); break;
+    case A_LEFT: xy_centre(); break;
+    case A_MENU: G.running = 0; G.quit_why = "closed with SELECT + MENU"; break;
+    case A_L1: case A_R1:
+        /* both: quit. One: scatter on / off (L1), its next variation (R1);
+         * neither is saved, so pressing one first on the way out is harmless */
+        if (G.held[A_L1] && G.held[A_R1]) { G.running = 0; G.quit_why = "closed with SELECT + L1 + R1"; }
+        else {
+            /* on the SEQ page's mix rows, the master scatter */
+            int r = G.page == PG_SEQ && G.pop ? PAGE_ROWS[PG_SEQ][G.sel_row[PG_SEQ]] : 0;
+            int master = r >= P_MSC_MODE && r <= P_MSC_FREEZE;
+            do_action(a == A_L1 ? (master ? ACT_MSC : ACT_SCATTER) : (master ? ACT_MSC_NEXT : ACT_SC_NEXT), G.sel);
+        }
+        break;
+    }
+}
 
-    if (G.held[A_SEL] && a != A_SEL) {
-        G.trig_used[A_SEL] = 1;   /* a combination: letting SELECT go isn't a tap */
-        switch (a) {
-        case A_START: G.trig_used[A_START] = 1; if (save_all()) name_open(); break;
-        case A_Y: resample(G.sel); break;
-        case A_B: do_undo(G.sel); break;
-        case A_X:
-            if (!G.clear_confirm) { G.clear_confirm = 1; G.confirm_until = now + 2500; toast(1, "Press SELECT+X again to erase track %d", G.sel + 1); }
-            else { do_action(ACT_ERASE, G.sel); G.clear_confirm = 0; }
-            break;
-        case A_A: if (save_track(G.sel)) name_open(); break;
-        case A_L2: G.trig_used[A_L2] = 1; do_action(ACT_MUTE, G.sel); break;
-        case A_R2: G.trig_used[A_R2] = 1; play_all(); break;
-        case A_UP: do_action(ACT_FX, G.sel); break;
-        case A_DOWN: do_action(ACT_VERB, G.sel); break;
-        case A_RIGHT: xy_toggle(); break;
-        case A_LEFT: xy_centre(); break;
-        case A_MENU: G.running = 0; G.quit_why = "closed with SELECT + MENU"; break;
-        case A_L1: case A_R1:
-            /* both: quit. One: scatter on / off (L1), its next variation (R1);
-             * neither is saved, so pressing one first on the way out is harmless */
-            if (G.held[A_L1] && G.held[A_R1]) { G.running = 0; G.quit_why = "closed with SELECT + L1 + R1"; }
-            else {
-                /* on the SEQ page's mix rows, the master scatter */
-                int r = G.page == PG_SEQ && G.pop ? PAGE_ROWS[PG_SEQ][G.sel_row[PG_SEQ]] : 0;
-                int master = r >= P_MSC_MODE && r <= P_MSC_FREEZE;
-                do_action(a == A_L1 ? (master ? ACT_MSC : ACT_SCATTER) : (master ? ACT_MSC_NEXT : ACT_SC_NEXT), G.sel);
-            }
-            break;
+/* START held: the d-pad's up / down pick the track, as the lanes are stacked, left / right swap it
+ * with its neighbour; the face buttons and shoulders do what the README's table says; a tap plays / stops them all */
+static void press_start(int a)
+{
+    G.trig_used[A_START] = 1;
+    if (a == A_L2 || a == A_R2) G.trig_used[a] = 1;
+    switch (a) {
+    case A_UP: do_action(ACT_PREV, G.sel); break;
+    case A_DOWN: do_action(ACT_NEXT, G.sel); break;
+    case A_LEFT: do_action(ACT_SWAP_UP, G.sel); break;
+    case A_RIGHT: do_action(ACT_SWAP_DOWN, G.sel); break;
+    case A_A: do_action(ACT_CAPTURE, G.sel); break;
+    case A_B: do_action(ACT_REDO, G.sel); break;
+    case A_X: do_action(ACT_MULTIPLY, G.sel); break;
+    case A_Y: do_action(ACT_COPY, G.sel); break;
+    case A_L1: do_action(ACT_SCENE_PREV, G.sel); break;
+    case A_R1: do_action(ACT_SCENE_NEXT, G.sel); break;
+    case A_L2: do_action(ACT_TAP, G.sel); break;
+    case A_R2: {
+        /* the mix kept as the next empty scene */
+        int i = 0; while (i < CD_SCENES && G.eng.scene[i].used) i++;
+        if (i < CD_SCENES) scene_store(i); else toast(1, "All %d scenes are taken (MIX page: X keeps the mix over one)", CD_SCENES);
+        break;
+    }
+    }
+}
+
+/* the lanes on their own: the d-pad picks the track, L1 / R1 switch the screen (loop / SEQ),
+ * the face buttons work the selected track (a SELECT tap brings up the settings) */
+static void press_lanes(int a)
+{
+    switch (a) {
+    case A_MENU: G.running = 0; G.quit_why = "closed with MENU"; break;
+    case A_UP: case A_DOWN: do_action(a == A_UP ? ACT_PREV : ACT_NEXT, G.sel); break;
+    case A_L1: case A_R1: G.screen = !G.screen; break;
+    case A_A: do_action(ACT_REC, G.sel); break;
+    case A_B: G.b_hold = 1; do_action(ACT_PLAY, G.sel); break;
+    case A_X: do_action(ACT_DUB, G.sel); break;
+    case A_Y: do_action(ACT_REVERSE, G.sel); break;
+    }
+}
+
+/* the pop-up, a scene's row: A brings it in, X keeps the mix over it, Y empties it */
+static void scene_button(int i, int a)
+{
+    if (a == A_A) scene_recall(i);
+    else if (a == A_X) scene_store(i);
+    else if (G.eng.scene[i].used) {
+        aud_lock(); eng_scene_clear(&G.eng, i); aud_unlock();
+        toast(0, "Scene %d emptied", i + 1);
+    }
+}
+
+/* left / right on a row: its control, or the audio device's rows, which have none */
+static void row_adjust(int row, int dir)
+{
+    if (row >= 0) adjust(row, dir);
+    else if (row == ROW_IN_DEV) { if (G.bio) ua_cycle_device(1, dir); else cycle_device(1, dir); }
+    else if (row == ROW_OUT_DEV) { if (G.bio) ua_cycle_device(0, dir); else cycle_device(0, dir); }
+    else if (row == ROW_BUFFER && G.bio) ua_cycle_buffer(dir);
+    else if (row == ROW_ROUTING && G.bio) uar_row_adjust(dir, &route_page);
+    else if (row == ROW_LATENCY && G.bio) { ua_latency_test(); toast(0, "Latency test: a cable from the output to the input"); }
+}
+
+/* FILES: A saves or opens what the row says; Y deletes it, asked for twice */
+static void files_a(void)
+{
+    Uint32 now = SDL_GetTicks();
+    int i = G.sel_row[PG_FILES];
+    if (i == 0) { if (save_all()) name_open(); }
+    else if (i == 1) { if (save_track(G.sel)) name_open(); }
+    else if (i == 2) session_ask();
+    else if (i < FILE_ACT) {
+        if (any_take() && G.del_confirm != 3) {
+            G.del_confirm = 3; G.confirm_until = now + 2500;
+            toast(1, "Press A again to open %s (it takes the place of these loops)", G.sess[i - FILE_FIX].name);
+        } else { G.del_confirm = 0; session_open(G.sess[i - FILE_FIX].name); }
+    }
+    else load_file(i - FILE_ACT);
+}
+static void files_y(void)
+{
+    Uint32 now = SDL_GetTicks();
+    int fi = G.sel_row[PG_FILES] - FILE_ACT, si = G.sel_row[PG_FILES] - FILE_FIX;
+    if (si >= 0 && si < G.nsess) {
+        const char *nm = G.sess[si].name;
+        if (!strcmp(nm, SESS_AUTO) && G.auto_on) toast(1, "That is this session's autosave");
+        else if (G.del_confirm != 2) { G.del_confirm = 2; G.confirm_until = now + 2500; toast(1, "Press Y again to delete the session %s", nm); }
+        else {
+            char p[800]; sess_dir(p, sizeof p, nm);
+            int e = sess_delete(p);
+            sync();
+            if (e) toast(1, "Delete failed: %s", strerror(e)); else toast(0, "Deleted");
+            G.del_confirm = 0; scan_files();
         }
         return;
     }
-
-    /* START held: the d-pad's up / down pick the track, as the lanes are stacked, left / right swap it
-     * with its neighbour; the face buttons and shoulders do what the README's table says; a tap plays / stops them all */
-    if (G.held[A_START] && a != A_START && a != A_MENU) {
-        G.trig_used[A_START] = 1;
-        if (a == A_L2 || a == A_R2) G.trig_used[a] = 1;
-        switch (a) {
-        case A_UP: do_action(ACT_PREV, G.sel); break;
-        case A_DOWN: do_action(ACT_NEXT, G.sel); break;
-        case A_LEFT: do_action(ACT_SWAP_UP, G.sel); break;
-        case A_RIGHT: do_action(ACT_SWAP_DOWN, G.sel); break;
-        case A_A: do_action(ACT_CAPTURE, G.sel); break;
-        case A_B: do_action(ACT_REDO, G.sel); break;
-        case A_X: do_action(ACT_MULTIPLY, G.sel); break;
-        case A_Y: do_action(ACT_COPY, G.sel); break;
-        case A_L1: do_action(ACT_SCENE_PREV, G.sel); break;
-        case A_R1: do_action(ACT_SCENE_NEXT, G.sel); break;
-        case A_L2: do_action(ACT_TAP, G.sel); break;
-        case A_R2: {
-            /* the mix kept as the next empty scene */
-            int i = 0; while (i < CD_SCENES && G.eng.scene[i].used) i++;
-            if (i < CD_SCENES) scene_store(i); else toast(1, "All %d scenes are taken (MIX page: X keeps the mix over one)", CD_SCENES);
-            break;
-        }
-        }
-        return;
+    if (fi < 0 || fi >= G.nfiles) return;
+    if (G.del_confirm != 1) { G.del_confirm = 1; G.confirm_until = now + 2500; toast(1, "Press Y again to delete %s", G.files[fi]); }
+    else {
+        char p[800]; snprintf(p, sizeof p, "%s/%s", G.rec_dir, G.files[fi]);
+        if (remove(p) == 0) { sync(); toast(0, "Deleted"); } else toast(1, "Delete failed");
+        G.del_confirm = 0; scan_files();
     }
+}
 
-    if (!G.pop) {
-        /* the lanes on their own: the d-pad picks the track, L1 / R1 switch the screen (loop / SEQ),
-         * the face buttons work the selected track (a SELECT tap brings up the settings) */
-        switch (a) {
-        case A_MENU: G.running = 0; G.quit_why = "closed with MENU"; break;
-        case A_UP: case A_DOWN: do_action(a == A_UP ? ACT_PREV : ACT_NEXT, G.sel); break;
-        case A_L1: case A_R1: G.screen = !G.screen; break;
-        case A_A: do_action(ACT_REC, G.sel); break;
-        case A_B: G.b_hold = 1; do_action(ACT_PLAY, G.sel); break;
-        case A_X: do_action(ACT_DUB, G.sel); break;
-        case A_Y: do_action(ACT_REVERSE, G.sel); break;
-        }
-        return;
-    }
-
+/* the pop-up's pages */
+static void press_pop(int a)
+{
     int row = G.page >= PG_MIDI ? 0 : PAGE_ROWS[G.page][G.sel_row[G.page]];
     int i = row_scene(row);
-    if (i >= 0 && (a == A_A || a == A_X || a == A_Y)) {
-        if (a == A_A) scene_recall(i);
-        else if (a == A_X) scene_store(i);
-        else if (G.eng.scene[i].used) {
-            aud_lock(); eng_scene_clear(&G.eng, i); aud_unlock();
-            toast(0, "Scene %d emptied", i + 1);
-        }
-        return;
-    }
+    if (i >= 0 && (a == A_A || a == A_X || a == A_Y)) { scene_button(i, a); return; }
     switch (a) {
     case A_MENU: G.running = 0; G.quit_why = "closed with MENU"; break;
     case A_L1: case A_R1: pop_show((G.page + (a == A_R1 ? 1 : PG_N - 1)) % PG_N); break;
@@ -2005,28 +2059,11 @@ static void press(int a)
     case A_LEFT: case A_RIGHT: {
         int dir = a == A_RIGHT ? 1 : -1;
         if (G.page == PG_FILES || G.page == PG_MIDI) { move_sel(dir * LIST_ROWS); break; }
-        if (row >= 0) adjust(row, dir);
-        else if (row == ROW_IN_DEV) { if (G.bio) ua_cycle_device(1, dir); else cycle_device(1, dir); }
-        else if (row == ROW_OUT_DEV) { if (G.bio) ua_cycle_device(0, dir); else cycle_device(0, dir); }
-        else if (row == ROW_BUFFER && G.bio) ua_cycle_buffer(dir);
-        else if (row == ROW_ROUTING && G.bio) uar_row_adjust(dir, &route_page);
-        else if (row == ROW_LATENCY && G.bio) { ua_latency_test(); toast(0, "Latency test: a cable from the output to the input"); }
+        row_adjust(row, dir);
         break;
     }
     case A_A:
-        if (G.page == PG_FILES) {
-            int i = G.sel_row[PG_FILES];
-            if (i == 0) { if (save_all()) name_open(); }
-            else if (i == 1) { if (save_track(G.sel)) name_open(); }
-            else if (i == 2) session_ask();
-            else if (i < FILE_ACT) {
-                if (any_take() && G.del_confirm != 3) {
-                    G.del_confirm = 3; G.confirm_until = now + 2500;
-                    toast(1, "Press A again to open %s (it takes the place of these loops)", G.sess[i - FILE_FIX].name);
-                } else { G.del_confirm = 0; session_open(G.sess[i - FILE_FIX].name); }
-            }
-            else load_file(i - FILE_ACT);
-        }
+        if (G.page == PG_FILES) files_a();
         else if (G.page == PG_MIDI) {
             G.learn = G.sel_row[PG_MIDI];
             toast(0, "Move a knob or hit a pad for: %s", G.tg[G.learn].name);
@@ -2039,35 +2076,28 @@ static void press(int a)
         break;
     case A_X: do_action(ACT_DUB, G.sel); break;
     case A_Y:
-        if (G.page == PG_FILES) {
-            int fi = G.sel_row[PG_FILES] - FILE_ACT, si = G.sel_row[PG_FILES] - FILE_FIX;
-            if (si >= 0 && si < G.nsess) {
-                const char *nm = G.sess[si].name;
-                if (!strcmp(nm, SESS_AUTO) && G.auto_on) toast(1, "That is this session's autosave");
-                else if (G.del_confirm != 2) { G.del_confirm = 2; G.confirm_until = now + 2500; toast(1, "Press Y again to delete the session %s", nm); }
-                else {
-                    char p[800]; sess_dir(p, sizeof p, nm);
-                    int e = sess_delete(p);
-                    sync();
-                    if (e) toast(1, "Delete failed: %s", strerror(e)); else toast(0, "Deleted");
-                    G.del_confirm = 0; scan_files();
-                }
-                break;
-            }
-            if (fi < 0 || fi >= G.nfiles) break;
-            if (G.del_confirm != 1) { G.del_confirm = 1; G.confirm_until = now + 2500; toast(1, "Press Y again to delete %s", G.files[fi]); }
-            else {
-                char p[800]; snprintf(p, sizeof p, "%s/%s", G.rec_dir, G.files[fi]);
-                if (remove(p) == 0) { sync(); toast(0, "Deleted"); } else toast(1, "Delete failed");
-                G.del_confirm = 0; scan_files();
-            }
-        } else if (G.page == PG_MIDI) {
+        if (G.page == PG_FILES) files_y();
+        else if (G.page == PG_MIDI) {
             int i = G.sel_row[PG_MIDI];
             memset(&G.bind[i], 0, sizeof G.bind[i]); G.learn = -1;
             toast(0, "Unmapped %s", G.tg[i].name);
-        } else do_action(ACT_REVERSE, G.sel);
+        }
+        else do_action(ACT_REVERSE, G.sel);
         break;
     }
+}
+
+static void press(int a)
+{
+    Uint32 now = SDL_GetTicks();
+    if (now > G.confirm_until) { G.del_confirm = 0; G.clear_confirm = 0; }
+    if (a == A_L2 || a == A_R2 || a == A_START || a == A_SEL) G.trig_used[a] = 0;
+    if (a == A_START || a == A_SEL) G.b_hold = 0;
+
+    if (G.held[A_SEL] && a != A_SEL) press_select(a);
+    else if (G.held[A_START] && a != A_START && a != A_MENU) press_start(a);
+    else if (!G.pop) press_lanes(a);
+    else press_pop(a);
 }
 
 /* START tapped on its own plays / stops every track (held, it is the first of a combination) */
@@ -3754,86 +3784,79 @@ static void draw_pop(void)
     else draw_list(lx, lw);
 }
 
-static void draw(void)
+/* the header: on its own plate, CONDUIT and the selected track stamped, its state a lamp */
+static void draw_header(void)
 {
     Engine *e = &G.eng;
-    Uint32 now = SDL_GetTicks();
-    uint64_t draw_t0 = perf_now_us();
-    col(C_BG, 255); SDL_RenderClear(G.ren);
-    SDL_SetRenderDrawBlendMode(G.ren, SDL_BLENDMODE_BLEND);
-    if (tex_bg) SDL_RenderCopy(G.ren, tex_bg, NULL, NULL);
-
-    /* header: on its own plate, CONDUIT and the selected track stamped, its state a lamp */
     Uint32 sc; const char *st = track_state(G.sel, &sc);
     stamp(22, 11, 1.25f, 3, "CONDUIT");
     lamp(184, 25, 7, sc, sc != C_DIM);
     char sb[24]; snprintf(sb, sizeof sb, "%d %s", G.sel + 1, st);
     stamp(200, 15, 0.85f, 2, sb);
-    {
-        /* transport: the beat, and where the bar comes from */
-        int beats = (int)e->p[P_BEATS]; if (beats < 1) beats = 1;
-        int shown = beats > 8 ? 8 : beats;
-        double ph = e->tr.phase;
-        int lit = e->tr.running ? (int)((ph - floor(ph)) * beats) : -1;
-        for (int b = 0; b < shown; b++)
-            lamp(316 + b * 17, 25, 5, b == 0 ? C_ACCENT : C_PLAY, b == lit);
-        char tb[64];
-        int nfol, lstate; cm_link_status(&nfol, &lstate);
-        if (e->tr.following) {
-            if (e->tr.bpm > 0) snprintf(tb, sizeof tb, "%s %.1f BPM%s", e->tr.wifi ? "WI-FI" : e->tr.linked ? "LINK" : "MIDI", e->tr.bpm, e->tr.running ? "" : " (stopped)");
-            else snprintf(tb, sizeof tb, "MIDI: no clock");
-        } else if (e->tr.cyc > 0) snprintf(tb, sizeof tb, "bar %.2f s (first loop)%s", e->tr.cyc / CD_SR,
-                                           nfol || wifi_leads() ? "  LEADING" : "");
-        else snprintf(tb, sizeof tb, "first loop sets the bar");
-        if (!e->tr.following && eng_tempo_bar(e->p) > 0) snprintf(tb, sizeof tb, "%.1f BPM%s", e->p[P_TEMPO], nfol || wifi_leads() ? "  LEADING" : "");
-        if (e->scene_req >= 0 || e->scene_cur >= 0) {
-            size_t tl = strlen(tb);
-            snprintf(tb + tl, sizeof tb - tl, "  SCENE %d%s", (e->scene_req >= 0 ? e->scene_req : e->scene_cur) + 1, e->scene_req >= 0 ? "..." : "");
-        }
-        tape_l(316 + shown * 17 + 4, 15, e->tr.running ? C_TEXT : C_DIM, 0.75f, tb, 716 - (316 + shown * 17 + 4));
+    /* transport: the beat, and where the bar comes from */
+    int beats = (int)e->p[P_BEATS]; if (beats < 1) beats = 1;
+    int shown = beats > 8 ? 8 : beats;
+    double ph = e->tr.phase;
+    int lit = e->tr.running ? (int)((ph - floor(ph)) * beats) : -1;
+    for (int b = 0; b < shown; b++)
+        lamp(316 + b * 17, 25, 5, b == 0 ? C_ACCENT : C_PLAY, b == lit);
+    char tb[64];
+    int nfol, lstate; cm_link_status(&nfol, &lstate);
+    if (e->tr.following) {
+        if (e->tr.bpm > 0) snprintf(tb, sizeof tb, "%s %.1f BPM%s", e->tr.wifi ? "WI-FI" : e->tr.linked ? "LINK" : "MIDI", e->tr.bpm, e->tr.running ? "" : " (stopped)");
+        else snprintf(tb, sizeof tb, "MIDI: no clock");
+    } else if (e->tr.cyc > 0) snprintf(tb, sizeof tb, "bar %.2f s (first loop)%s", e->tr.cyc / CD_SR,
+                                       nfol || wifi_leads() ? "  LEADING" : "");
+    else snprintf(tb, sizeof tb, "first loop sets the bar");
+    if (!e->tr.following && eng_tempo_bar(e->p) > 0) snprintf(tb, sizeof tb, "%.1f BPM%s", e->p[P_TEMPO], nfol || wifi_leads() ? "  LEADING" : "");
+    if (e->scene_req >= 0 || e->scene_cur >= 0) {
+        size_t tl = strlen(tb);
+        snprintf(tb + tl, sizeof tb - tl, "  SCENE %d%s", (e->scene_req >= 0 ? e->scene_req : e->scene_cur) + 1, e->scene_req >= 0 ? "..." : "");
     }
+    tape_l(316 + shown * 17 + 4, 15, e->tr.running ? C_TEXT : C_DIM, 0.75f, tb, 716 - (316 + shown * 17 + 4));
+}
+
+/* the meters, thin */
+static void draw_meters(void)
+{
+    Engine *e = &G.eng;
+    static const char *const ml[2] = { "IN", "OUT" };
+    float pk[2] = { e->in_peak, e->out_peak };
+    well(724, 10, 230, 31, C_BG);   /* a window for them */
+    for (int m = 0; m < 2; m++) {
+        float db = pk[m] > 1e-6f ? 20.f * log10f(pk[m]) : -90.f;
+        float t = (db + 60.f) / 60.f; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        int my = 14 + m * 15, mx = 756;
+        text(mx - 30, my - 3, C_DIM, 0.55f, ml[m]);
+        /* a ladder of LEDs: green, amber near the top, red at it */
+        for (int i = 0; i < 24; i++) {
+            float sv = (i + 0.5f) / 24, sdb = sv * 60.f - 60.f;
+            Uint32 c = sdb > -1.5f ? C_REC : sdb > -9.f ? C_ACCENT : C_PLAY;
+            int sx = mx + i * 8;
+            if (sv <= t) { fill(sx, my, 6, 8, c, 255); disc(sx + 3, my + 4, 7, tex_glow, c, 60); }
+            else fill(sx, my, 6, 8, mixc(c, BOARD, 0.8f), 255);
+        }
+    }
+}
+
+/* the X/Y pad: tracks 1 2 / 3 4 in the corners, the point, and where the left stick left it */
+static void draw_xy(void)
+{
+    int px = 962, py = 9, pw = 44, ph = 33;
+    well(px, py, pw, ph, C_PANEL2);
+    static const char *const cn[CD_TRACKS] = { "1", "2", "3", "4" };
+    for (int k = 0; k < CD_TRACKS; k++)
+        text(px + (k & 1 ? pw - 9 : 2), py + (k & 2 ? ph - 15 : 0), k == G.sel ? C_ACCENT : C_DIM, 0.55f, cn[k]);
+    int bx = px + (int)((G.xy_x + 1) * 0.5f * (pw - 6)), by = py + (int)((G.xy_y + 1) * 0.5f * (ph - 6));
+    int dx = px + (int)((G.xy_px + 1) * 0.5f * (pw - 6)), dy = py + (int)((G.xy_py + 1) * 0.5f * (ph - 6));
+    fill(bx + 1, by + 1, 4, 4, C_DIM, 255);
+    fill(dx, dy, 6, 6, C_ACCENT, 255);
+}
+
+/* the footer: what the buttons do now, or the selected control in full */
+static void draw_footer(void)
+{
     int grid = G.pop && grid_page(G.page);
-    {
-        /* the meters, thin */
-        static const char *const ml[2] = { "IN", "OUT" };
-        float pk[2] = { e->in_peak, e->out_peak };
-        well(724, 10, 230, 31, C_BG);   /* a window for them */
-        for (int m = 0; m < 2; m++) {
-            float db = pk[m] > 1e-6f ? 20.f * log10f(pk[m]) : -90.f;
-            float t = (db + 60.f) / 60.f; t = t < 0 ? 0 : t > 1 ? 1 : t;
-            int my = 14 + m * 15, mx = 756;
-            text(mx - 30, my - 3, C_DIM, 0.55f, ml[m]);
-            /* a ladder of LEDs: green, amber near the top, red at it */
-            for (int i = 0; i < 24; i++) {
-                float sv = (i + 0.5f) / 24, sdb = sv * 60.f - 60.f;
-                Uint32 c = sdb > -1.5f ? C_REC : sdb > -9.f ? C_ACCENT : C_PLAY;
-                int sx = mx + i * 8;
-                if (sv <= t) { fill(sx, my, 6, 8, c, 255); disc(sx + 3, my + 4, 7, tex_glow, c, 60); }
-                else fill(sx, my, 6, 8, mixc(c, BOARD, 0.8f), 255);
-            }
-        }
-    }
-    if (G.xy_on) {
-        /* the X/Y pad: tracks 1 2 / 3 4 in the corners, the point, and where the left stick left it */
-        int px = 962, py = 9, pw = 44, ph = 33;
-        well(px, py, pw, ph, C_PANEL2);
-        static const char *const cn[CD_TRACKS] = { "1", "2", "3", "4" };
-        for (int k = 0; k < CD_TRACKS; k++)
-            text(px + (k & 1 ? pw - 9 : 2), py + (k & 2 ? ph - 15 : 0), k == G.sel ? C_ACCENT : C_DIM, 0.55f, cn[k]);
-        int bx = px + (int)((G.xy_x + 1) * 0.5f * (pw - 6)), by = py + (int)((G.xy_y + 1) * 0.5f * (ph - 6));
-        int dx = px + (int)((G.xy_px + 1) * 0.5f * (pw - 6)), dy = py + (int)((G.xy_py + 1) * 0.5f * (ph - 6));
-        fill(bx + 1, by + 1, 4, 4, C_DIM, 255);
-        fill(dx, dy, 6, 6, C_ACCENT, 255);
-    }
-
-    /* the four lanes fill the screen (looping, or their scatter steps on the SEQ screen, with the
-     * mix's under them); the settings come up in a pop-up over them */
-    for (int k = 0; k < CD_TRACKS; k++) draw_lane(k);
-    if (G.screen) draw_master_seq(LANE_Y + CD_TRACKS * LANE_STEP);
-
-    if (G.pop) draw_pop();
-
-    /* footer */
     const char *hint =
         G.pop && G.page == PG_FILES ? "A save / load into the track   Y delete   L1/R1 pop-up   B close"
         : G.pop && G.page == PG_MIDI ? "A learn (move a knob / hit a pad)   Y unmap   B cancel / close   L1/R1 pop-up"
@@ -3857,37 +3880,59 @@ static void draw(void)
         int small = (G.held[A_SEL] || G.held[A_START]) && (G.page < PG_MIDI || !G.pop);
         text(16, 736 + (small ? 3 : 0), C_DIM, small ? 0.75f : !G.pop ? 0.8f : 0.9f, hint);
     }
+}
 
+/* brickio's menus, over it all */
+static void draw_menus(void)
+{
+    static const UapDraw look = { pop_fill, pop_text, FONT_CW, FONT_CH + 6, 0, C_PANEL, C_PANEL2, C_ACCENT, C_TEXT, C_DIM,
+                                  C_PANEL2, C_PLAY, C_REC, NULL };
     if (uar_page_is_open(&route_page)) {
-        static const UapDraw rd = { pop_fill, pop_text, FONT_CW, FONT_CH + 6, 0, C_PANEL, C_PANEL2, C_ACCENT, C_TEXT, C_DIM,
-                                    C_PANEL2, C_PLAY, C_REC, NULL };
         fill(0, 0, SW, SH, 0x000000, 150);
-        uar_page_draw(&route_page, &rd, 40, 40, SW - 80, SH - 80);
+        uar_page_draw(&route_page, &look, 40, 40, SW - 80, SH - 80);
     }
     if (uap_is_open()) {
-        static const UapDraw pd = { pop_fill, pop_text, FONT_CW, FONT_CH + 6, 0, C_PANEL, C_PANEL2, C_ACCENT, C_TEXT, C_DIM,
-                                    C_PANEL2, C_PLAY, C_REC, NULL };
         fill(0, 0, SW, SH, 0x000000, 150);
-        uap_draw(&pd, 112, 40, SW - 224, SH - 80);
+        uap_draw(&look, 112, 40, SW - 224, SH - 80);
     }
     if (np_is_open()) {
-        static const UapDraw nd = { pop_fill, pop_text, FONT_CW, FONT_CH + 6, 0, C_PANEL, C_PANEL2, C_ACCENT, C_TEXT, C_DIM,
-                                    C_PANEL2, C_PLAY, C_REC, NULL };
         fill(0, 0, SW, SH, 0x000000, 150);
-        np_draw(&nd, 40, 40, SW - 80, SH - 80);
+        np_draw(&look, 40, 40, SW - 80, SH - 80);
     }
-    draw_update();
+}
 
-    /* toast */
-    if (now < G.toast_until) {
-        int w = (int)strlen(G.toast) * FONT_CW + 40; if (w > 980) w = 980;
-        int x = (SW - w) / 2;
-        int y = G.pop ? POP_Y + POP_H - 50 : 150;   /* (off the controls) */
-        fill(x, y, w, 44, C_BG, 235);
-        fill(x, y, 4, 44, G.toast_bad ? C_REC : C_ACCENT, 255);
-        char t[90]; fit(t, sizeof t, G.toast, 78);
-        text(x + 20, y + 10, C_TEXT, 1.f, t);
-    }
+static void draw_toast(void)
+{
+    if (SDL_GetTicks() >= G.toast_until) return;
+    int w = (int)strlen(G.toast) * FONT_CW + 40; if (w > 980) w = 980;
+    int x = (SW - w) / 2;
+    int y = G.pop ? POP_Y + POP_H - 50 : 150;   /* (off the controls) */
+    fill(x, y, w, 44, C_BG, 235);
+    fill(x, y, 4, 44, G.toast_bad ? C_REC : C_ACCENT, 255);
+    char t[90]; fit(t, sizeof t, G.toast, 78);
+    text(x + 20, y + 10, C_TEXT, 1.f, t);
+}
+
+static void draw(void)
+{
+    uint64_t draw_t0 = perf_now_us();
+    col(C_BG, 255); SDL_RenderClear(G.ren);
+    SDL_SetRenderDrawBlendMode(G.ren, SDL_BLENDMODE_BLEND);
+    if (tex_bg) SDL_RenderCopy(G.ren, tex_bg, NULL, NULL);
+    draw_header();
+    draw_meters();
+    if (G.xy_on) draw_xy();
+
+    /* the four lanes fill the screen (looping, or their scatter steps on the SEQ screen, with the
+     * mix's under them); the settings come up in a pop-up over them */
+    for (int k = 0; k < CD_TRACKS; k++) draw_lane(k);
+    if (G.screen) draw_master_seq(LANE_Y + CD_TRACKS * LANE_STEP);
+
+    if (G.pop) draw_pop();
+    draw_footer();
+    draw_menus();
+    draw_update();
+    draw_toast();
     SDL_RenderPresent(G.ren);
     perf_frame(perf_now_us() - draw_t0, SDL_GetTicks());
 }
