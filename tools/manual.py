@@ -6,7 +6,7 @@
 
 The words are docs/manual/manual.html and docs/manual/controls.txt. The rest comes from the app as it is in this
 build: it plays four loops (tools/manual_loops.py), takes a picture of each screen, and lists its settings and MIDI
-targets (--manual, src/main.c). It stops with an error when the manual and the app don't agree: a setting without
+targets (--manual, src/selftest.c). It stops with an error when the manual and the app don't agree: a setting without
 its words, words for a setting that has gone, a picture missing or never shown, or a button in the README's Controls
 that the button chart hasn't got. Needs Chrome or Chromium ($CHROME), pdftotext (poppler), numpy and Pillow.
 """

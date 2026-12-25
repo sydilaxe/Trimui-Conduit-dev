@@ -808,12 +808,13 @@ the page; the loops play on and START still starts and stops. Up / down choose a
 change it, A runs it, B or MENU closes it. OUTPUT and INPUT (AUTO, a USB interface first, or one by name),
 OUT CH / IN CH (the pair of a multichannel interface), BUFFER (AUTO or 32-2048 frames; **A keeps the buffer
 running now**, AUTO's after it grew, as that interface's own, so the next start begins with one that works),
-LATENCY (the round trip, with a cable from the output to the input), AUDIO MODE (full speed, interrupts off the
-audio cores: OFF at once, ON from the next start) and DRIVER (brickio's newer USB audio driver or the kernel's
-own, from the next start); then, under CONDUIT, **ROUTING**: left / right step its presets, A opens the routing
+then, under CONDUIT, **ROUTING**: left / right step its presets, A opens the routing
 page (see [Routing](#routing)),
-left / right stepping OFF, MIX + TRACKS and STEREO TRACKS (the track inputs stay on the IO tab); below them what
-runs. Every choice is kept in `audio.txt` for the next time (ROUTING in `routing.txt`);
+left / right stepping OFF, MIX + TRACKS and STEREO TRACKS (the track inputs stay on the IO tab); below them one line
+that says how it runs (OK or CHECK, the delay, the rate, the dropouts). Its **MORE** row (A opens it, B goes back) has
+what is set once: LATENCY (the round trip, with a cable from the output to the input), AUDIO MODE (full speed,
+interrupts off the audio cores: OFF at once, ON from the next start), DRIVER (brickio's newer USB audio driver or the
+kernel's own, from the next start), Wi-Fi, and the status in full. Every choice is kept in `audio.txt` for the next time (ROUTING in `routing.txt`);
 `CONDUIT_TUNE`, `CONDUIT_DRIVER` and `CONDUIT_BUFFER` in `launch.sh` still win. The IO tab keeps its own
 device rows.
 
@@ -848,7 +849,8 @@ Both are kept between runs and can be mapped to MIDI.
   `conduit_diag.sh` lists the MIDI devices too.
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply:
+**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply, the last
+three on the page its **MORE** row opens (A; B goes back):
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
   (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
@@ -944,7 +946,7 @@ from the app as it is built, and `make manual` stops when a setting or a button 
 
 On every push, CI (`.github/workflows/build.yml`) builds the packages and the manual, checks them,
 and runs the unit and end-to-end tests. To release, set the new version in `CONDUIT_VERSION`
-(`src/main.c` and `src/update.h`) and in the README's **Latest release** line, merge that, then push a `v*` tag (or create a release
+(`src/update.h`) and in the README's **Latest release** line, merge that, then push a `v*` tag (or create a release
 on the website, or run the workflow by hand with a tag): the package and the
 manual are built as the tag's version and published with `.github/release-notes.md`. CI fails when
 the tag isn't the source's version, when the README's line differs from it, or when it is behind the newest tag.
@@ -967,7 +969,17 @@ Backspace=SELECT, Enter=START, Esc=MENU.
 ## Layout
 
 ```
-src/main.c          UI, input (buttons, sticks, MIDI map), devices, save/load, self-test
+src/main.c          starting and closing
+src/app.h, app.c    what the app's files share: the state (G), toasts, the MIDI map, conduit.cfg
+src/params.c        the settings: names, ranges, choices, and the pop-ups' pages
+src/audio.c         devices, the routing and brickio's callback
+src/actions.c       what a control does: saving, takes, scenes, sessions, the X/Y mix
+src/input.c         MIDI, the sticks, the buttons
+src/watch.c         the log's lines about what plays and changes
+src/draw.c          drawing: the metal, lamps, lettering and the lanes
+src/grid.c          the settings pop-ups' knobs and switches
+src/screen.c        the frame: header, footer, lists, the update prompt
+src/selftest.c      the self-test, and the manual's pictures
 src/applog.c        the log (log.txt): timestamps, stderr, STAT / HW / INPUT, the monitor thread, crashes
 src/update.c        self-update: which release is Conduit's and which files are yours (the rest: brickio's appupdate, https)
 src/dsp.c           engine: input FIFO, four tracks, sync transport (MIDI clock, the USB link), overdub/undo, FX, mixdown

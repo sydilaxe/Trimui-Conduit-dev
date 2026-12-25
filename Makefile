@@ -21,7 +21,8 @@ CPU      := cortex_a53
 APP      := conduit
 APPDIR   := Apps/Conduit
 SDL_INC  := third_party/SDL2-2.30.9-headers
-SRC      := src/main.c src/dsp.c src/motion.c src/route.c src/wav.c src/clockmidi.c src/bloom.c src/midiverb2.c src/verb.c \
+SRC      := src/main.c src/app.c src/params.c src/audio.c src/actions.c src/input.c src/watch.c src/draw.c src/grid.c src/screen.c src/selftest.c \
+            src/dsp.c src/motion.c src/route.c src/wav.c src/clockmidi.c src/bloom.c src/midiverb2.c src/verb.c \
             src/update.c src/applog.c src/session.c src/wifisync.c
 # lib/brickio: the TrimUI apps' shared code (copied from sydilaxe/Brickio-dev, see lib/brickio/BRICKIO_VERSION): the
 # USB audio, MIDI and the clock's wiring (mclock.c and aclock.c come with it; Conduit's engine keeps its own clock, src/clockmidi.c),
