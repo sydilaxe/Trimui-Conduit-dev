@@ -944,7 +944,7 @@ from the app as it is built, and `make manual` stops when a setting or a button 
 
 On every push, CI (`.github/workflows/build.yml`) builds the packages and the manual, checks them,
 and runs the unit and end-to-end tests. To release, set the new version in `CONDUIT_VERSION`
-(`src/main.c` and `src/update.h`) and in the README's **Latest release** line, merge that, then push a `v*` tag (or create a release
+(`src/update.h`) and in the README's **Latest release** line, merge that, then push a `v*` tag (or create a release
 on the website, or run the workflow by hand with a tag): the package and the
 manual are built as the tag's version and published with `.github/release-notes.md`. CI fails when
 the tag isn't the source's version, when the README's line differs from it, or when it is behind the newest tag.
@@ -967,7 +967,17 @@ Backspace=SELECT, Enter=START, Esc=MENU.
 ## Layout
 
 ```
-src/main.c          UI, input (buttons, sticks, MIDI map), devices, save/load, self-test
+src/main.c          starting and closing
+src/app.h, app.c    what the app's files share: the state (G), toasts, the MIDI map, conduit.cfg
+src/params.c        the settings: names, ranges, choices, and the pop-ups' pages
+src/audio.c         devices, the routing and brickio's callback
+src/actions.c       what a control does: saving, takes, scenes, sessions, the X/Y mix
+src/input.c         MIDI, the sticks, the buttons
+src/watch.c         the log's lines about what plays and changes
+src/draw.c          drawing: the metal, lamps, lettering and the lanes
+src/grid.c          the settings pop-ups' knobs and switches
+src/screen.c        the frame: header, footer, lists, the update prompt
+src/selftest.c      the self-test, and the manual's pictures
 src/applog.c        the log (log.txt): timestamps, stderr, STAT / HW / INPUT, the monitor thread, crashes
 src/update.c        self-update: which release is Conduit's and which files are yours (the rest: brickio's appupdate, https)
 src/dsp.c           engine: input FIFO, four tracks, sync transport (MIDI clock, the USB link), overdub/undo, FX, mixdown

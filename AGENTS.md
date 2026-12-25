@@ -13,7 +13,7 @@ leader sending clock and where its sound is through usbfs), or it follows one th
 only; MIDI is read from the kernel's raw devices (`/dev/snd/midiC*D*`), with no extra libraries.
 The sound goes through `lib/brickio` (the TrimUI apps' shared USB audio, a copy of sydilaxe/Brickio-dev's
 `src/` at the commit in `lib/brickio/BRICKIO_VERSION`; update it with Brickio-dev's `tools/brickio-sync.sh`,
-never by editing it here): `usbaudio.c` opens the devices and calls `bio_process_mc` in `src/main.c` with
+never by editing it here): `usbaudio.c` opens the devices and calls `bio_process_mc` in `src/audio.c` with
 every channel (`UaConfig.process_mc`; `in_ch` / `out_ch` can change with each call), which routes them
 (`src/route.c` on brickio's routing page, `lib/brickio/uaroute.h`: the main thread publishes the routing in
 `route_box`, the audio thread follows it with `uar_follow` and resolves it each call into a Route) into the
@@ -42,7 +42,11 @@ that changed (`Held`): anything new that writes to a take's samples must give it
 a session when `sess_param` says so, and with a scene when `eng_scene_param` does; both use the `PKEY` names, so never
 rename one.
 
-The settings pop-ups are laid out by `GRID` in `src/main.c`: at most three columns of three rows (the scenes: four) on a screen, and
+The app itself is eleven files over one header, `src/app.h` (the state `G`, the types, and what each file uses of the others):
+`main.c` (starting, closing), `app.c`, `params.c`, `audio.c`, `actions.c` (what a control does), `input.c` (what moves it), `watch.c` (the log),
+`draw.c`, `grid.c`, `screen.c` (the picture) and `selftest.c`. Keep a function `static` unless another file calls it.
+
+The settings pop-ups are laid out by `GRID` in `src/params.c`: at most three columns of three rows (the scenes: four) on a screen, and
 `GBREAK` starts a page's second screen. UP / DOWN follow `GRID` too (`PAGE_ROWS` is made from it).
 A setting changed by hand, from the buttons or MIDI, goes through `set_param`: a rule about one belongs there. Keep new controls at that size rather than squeezing more in.
 
@@ -96,7 +100,7 @@ README's Controls section, and the manual.
 
 The PDF manual (`make manual`: `build/Conduit-manual.pdf`, never committed; CI builds it on every run and releases carry it)
 is `docs/manual/manual.html` for the words, `docs/manual/controls.txt` for what each setting does, and the app itself for the
-rest: `--manual` (`manual_shots` in `src/main.c`, desktop builds only) takes the pictures and lists the settings, their choices
+rest: `--manual` (`manual_shots` in `src/selftest.c`, desktop builds only) takes the pictures and lists the settings, their choices
 and starting values. `tools/manual.py` stops the build when a setting has no words, words have no setting, a picture isn't used, or the
 button chart and the README's Controls list different buttons. It can't tell when a how-to or the troubleshooting has gone
 out of date: change those with the feature. Its reader has never seen the code: keep it plain, and about 20 pages.
