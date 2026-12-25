@@ -930,7 +930,7 @@ make test-e2e     # the desktop build, run headless on SDL's disk audio driver,
 make manual       # build/Conduit-manual.pdf (needs Chrome or Chromium, pdftotext, numpy and Pillow)
 make package      # build/Conduit-mustardos.muxapp
 make update-test  # the self-update end to end, against lib/brickio/tools/fake_github.py (a local GitHub)
-make version      # the version built (CONDUIT_VERSION in src/main.c, or VERSION=x.y.z)
+make version      # the version built (CONDUIT_VERSION in src/update.h, or VERSION=x.y.z)
 ```
 
 The TrimUI build is cross-compiled with [zig](https://ziglang.org) (aarch64, glibc 2.28)

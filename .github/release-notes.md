@@ -12,6 +12,10 @@ Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, 
   second screen). Choose what moves (volume, pan, pitch, the loop window, filter, EQ, sends, scatter, or an effect), its
   shape, its rate, on the bar or free, and its depth. The setting itself stays where you put it.
 - **Scenes can glide.** *Glide* on the MIX page brings a scene in over 1/2 to 16 bars instead of all at once.
+- **Buttons can wait for the beat.** *Buttons* on the SYNC page has play, stop, mute, reverse, the sends and scatter go in on the
+  next beat or bar, or in 2 or 4 bars, several tracks at once. The same press again calls it off.
+- **Tempo over Wi-Fi.** *Wi-Fi* on the SYNC page follows or leads HI5, Jaffedrone and other Bricks on the same network.
+- **Loops that wear like tape**, a third choice for *Decay*: each pass loses a little of its highs and its level.
 - **FX and reverb sends** are on TRACK's first screen now.
 
 **Fixed:**
@@ -20,6 +24,8 @@ Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, 
   slipped 7.5 ms off the bar on every pass: a one-bar window was 90 ms off after twelve bars. Shortened windows in saved
   sessions now play up to 10 ms longer.
 - **No click when the window moves.** Moving the window of a synced loop while it played could click.
+- **Fewer dropouts on some USB interfaces**: one that asks for more sound than it sends (a 1010music bluebox, for one) no longer
+  runs the output dry (BrickIO 0.9.7).
 
 ## New in v1.6
 

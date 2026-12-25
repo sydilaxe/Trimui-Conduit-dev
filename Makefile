@@ -10,7 +10,7 @@
 #   make package-nextui  the TrimUI build + build/Conduit-nextui.zip, a NextUI pak (Tools/tg5040/Conduit.pak):
 #                        unzip it at the root of a NextUI card. For testing beside MustardOS; not yet released
 #   make update-test     install a fake release over a test app folder, the way the app updates itself
-#   make version         print the version: CONDUIT_VERSION in src/main.c, or VERSION=x.y.z when given
+#   make version         print the version: CONDUIT_VERSION in src/update.h, or VERSION=x.y.z when given
 #                        (CI passes the release tag's version, so a release is built as v<tag>)
 #
 # zig: ZIG=/path/to/zig, or `pip install ziglang==0.14.1` (used as `python3 -m ziglang`)
@@ -30,7 +30,7 @@ BIO_MIDI := lib/brickio/midi.c lib/brickio/mclockio.c lib/brickio/mclock.c lib/b
 BRICKIO  := lib/brickio/usbaudio.c lib/brickio/aring.c lib/brickio/duplex.c lib/brickio/tune.c lib/brickio/kdrv.c lib/brickio/uapanel.c lib/brickio/padnav.c lib/brickio/namepop.c lib/brickio/samplefs.c lib/brickio/uaroute.c \
             $(BIO_MIDI) lib/brickio/blink.c lib/brickio/blinkio.c lib/brickio/blinkauto.c lib/brickio/https.c lib/brickio/appupdate.c lib/brickio/sync.c
 HDR      := $(wildcard src/*.h lib/brickio/*.h)
-VERSION  ?= $(shell sed -n 's/^\#define CONDUIT_VERSION "\([^"]*\)".*/\1/p' src/main.c)
+VERSION  ?= $(shell sed -n 's/^\#define CONDUIT_VERSION "\([^"]*\)".*/\1/p' src/update.h)
 
 WARN     := -Wall -Wextra -Wno-unused-parameter
 CFLAGS   ?= -O2

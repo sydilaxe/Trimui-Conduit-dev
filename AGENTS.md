@@ -90,7 +90,7 @@ that every kind of log line appeared, a crash is logged with `--crash-test`, and
 passing; CI runs them and checks the packages in `.github/workflows/build.yml`.
 
 Releases take their version from the tag (CI builds with `make VERSION=<tag without v>`, compiled in
-as `CONDUIT_VERSION`); `CONDUIT_VERSION` in `src/main.c` is the default for plain builds, and the
+as `CONDUIT_VERSION`); `CONDUIT_VERSION` in `src/update.h` is the default for plain builds, and the
 README's **Latest release** line must show it. Set both before tagging: CI stops a release whose tag differs. When you change a control, update the
 README's Controls section, and the manual.
 
