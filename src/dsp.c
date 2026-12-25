@@ -1732,60 +1732,406 @@ static int later_step(Engine *e, float *p, int n)
 
 void eng_render(Engine *e, float *out, int frames) { eng_render_mc(e, out, NULL, frames); }
 
-void eng_render_mc(Engine *e, float *out, float *trk, int frames)
-{
+/* what one eng_render_mc works with: the settings as they are now, where it reads the input, and a block's sound */
+typedef struct {
     float p[P_COUNT];
-    for (int k = 0; k < CD_TRACKS; k++) handle_cmds(e, &e->trk[k]);
-    memcpy(p, e->p, sizeof p);
-    transport_update(e, p);
-    int beats = (int)p[P_BEATS]; if (beats < 1) beats = 1;
-    float gain = db2lin(p[P_IN_GAIN]);
-    int in_ch = (int)(p[P_IN_CHAN] + 0.5f), out_mono = p[P_OUT_MONO] > 0.5f;
-    float thr = db2lin(p[P_THRESH]);
-    int trk_in = e->trk_in;   /* each track from its own lane (multichannel Per track) */
-    float inmax = 0, outmax = 0;
-    const float fade = 1.f / CD_FADE;
-    Transport *tr = &e->tr;
-
-    /* Input FIFO. The capture and output devices run on their own clocks, so
-     * the FIFO is kept at a target fill by reading it a hair faster or slower
-     * (at most 0.3%, a few cents, never heard), instead of dropping or
-     * inserting audio, which clicks. It starts (and restarts after an
-     * underrun, with a bigger safety margin) once it holds the target. */
-    uint32_t w = __atomic_load_n(&e->ring_w, __ATOMIC_ACQUIRE);
-    uint32_t r = e->ring_r;
-    if (e->in_restart) { e->in_restart = 0; e->rm_state = 0; e->rm_o0 = e->out_total; e->priming = 1; }
-    measure_input_clock(e, w);
-    int target = e->in_block + frames + e->margin;
-    double cm0 = (double)e->lat_frames + (double)target / e->in_ratio + p[P_DUB_ALIGN] * 0.001 * CD_SR;
-    e->cap_comp = cm0 < 0 ? 0 : (int)cm0;   /* what's captured lands as an overdub does */
-    uint32_t fill = w - r;
-    if (e->priming) {
-        /* start at the target exactly: what's older is dropped (it was never played) */
-        if (fill >= (uint32_t)target) { r = w - (uint32_t)target; fill = (uint32_t)target; e->priming = 0; e->ring_frac = 0; e->fill_avg = (float)target; }
-    } else if (fill > (uint32_t)(4 * target + 4096)) {
-        /* a long stall (device reopened, the app was paused): catch up once */
-        r = w - (uint32_t)target; e->ring_frac = 0; e->fill_avg = (float)target; e->overruns++;
-    }
-    e->fill_avg += ((float)fill - e->fill_avg) * 0.02f;
-    double ratio = e->in_ratio * (1.0 + clampf((e->fill_avg - target) * 0.00002f, -0.003f, 0.003f));
-
+    int beats, trk_in;         /* the bar's beats; each track from its own lane (multichannel Per track) */
+    float fade;                /* a start, stop or splice, a step a frame */
+    /* the input: its gain, channels and threshold; the FIFO's read and write places and how fast it is read */
+    float gain, thr;
+    int in_ch, print, out_mono;
+    uint32_t w, r;
+    double ratio, cm0;         /* cm0: how much later than played a sound comes back in */
+    float in_fs_t, in_vs_t;    /* the live input's sends to the FX and reverb */
+    float inmax, outmax;
+    /* a block: the loops' mix, their sends, the reverb's; the input (dry, as recorded, its effects, its level) */
     float mix[BLK * 2], snd[BLK * 2], vb[BLK * 2], inb[BLK * 2];
-    float recb[BLK * 2], ifx[BLK * 2], ivb[BLK * 2], inlev[BLK];
+    float recb[BLK * 2], ifx[BLK * 2], ivb[BLK * 2], inlev[BLK], ifs[BLK];
     double phb[BLK]; uint8_t runb[BLK];   /* the transport at each frame, for the master scatter */
     /* Per track: each track's own input (with the input gain) and its level; and each track as it
      * goes into the mix, for its own output */
     float tin[BLK * 2 * CD_TRACKS], tlev[BLK * CD_TRACKS], tob[BLK * 2 * CD_TRACKS];
     TC tc[CD_TRACKS];
+} Render;
+
+/* a frame's sums over the tracks: dry, to the FX, to the reverb */
+typedef struct { float ml, mr, sl, sr, vl, vr; } Sums;
+
+/* Input FIFO. The capture and output devices run on their own clocks, so
+ * the FIFO is kept at a target fill by reading it a hair faster or slower
+ * (at most 0.3%, a few cents, never heard), instead of dropping or
+ * inserting audio, which clicks. It starts (and restarts after an
+ * underrun, with a bigger safety margin) once it holds the target. */
+static void input_begin(Engine *e, Render *rn, int frames)
+{
+    rn->w = __atomic_load_n(&e->ring_w, __ATOMIC_ACQUIRE);
+    rn->r = e->ring_r;
+    if (e->in_restart) { e->in_restart = 0; e->rm_state = 0; e->rm_o0 = e->out_total; e->priming = 1; }
+    measure_input_clock(e, rn->w);
+    int target = e->in_block + frames + e->margin;
+    rn->cm0 = (double)e->lat_frames + (double)target / e->in_ratio + rn->p[P_DUB_ALIGN] * 0.001 * CD_SR;
+    e->cap_comp = rn->cm0 < 0 ? 0 : (int)rn->cm0;   /* what's captured lands as an overdub does */
+    uint32_t fill = rn->w - rn->r;
+    if (e->priming) {
+        /* start at the target exactly: what's older is dropped (it was never played) */
+        if (fill >= (uint32_t)target) { rn->r = rn->w - (uint32_t)target; fill = (uint32_t)target; e->priming = 0; e->ring_frac = 0; e->fill_avg = (float)target; }
+    } else if (fill > (uint32_t)(4 * target + 4096)) {
+        /* a long stall (device reopened, the app was paused): catch up once */
+        rn->r = rn->w - (uint32_t)target; e->ring_frac = 0; e->fill_avg = (float)target; e->overruns++;
+    }
+    e->fill_avg += ((float)fill - e->fill_avg) * 0.02f;
+    rn->ratio = e->in_ratio * (1.0 + clampf((e->fill_avg - target) * 0.00002f, -0.003f, 0.003f));
     /* the live input's sends: in Dry mode into the loops' FX and reverb
      * (heard only), when printed through the input's own (recorded too) */
-    int print = p[P_IN_PRINT] > 0.5f;
-    float in_fs_t = clampf(p[P_IN_FX_SEND], 0.f, 1.f), in_vs_t = clampf(p[P_IN_VERB_SEND], 0.f, 1.f);
-    if (print != e->in_print) {
+    rn->print = rn->p[P_IN_PRINT] > 0.5f;
+    rn->in_fs_t = clampf(rn->p[P_IN_FX_SEND], 0.f, 1.f), rn->in_vs_t = clampf(rn->p[P_IN_VERB_SEND], 0.f, 1.f);
+    if (rn->print != e->in_print) {
         /* nothing left over from the last time the input's own chain ran */
-        if (print) { fx_reset(&e->fx_in, p); verb_reset(&e->verb_in); }
-        e->in_print = print;
+        if (rn->print) { fx_reset(&e->fx_in, rn->p); verb_reset(&e->verb_in); }
+        e->in_print = rn->print;
     }
+}
+
+/* a block of the input from the FIFO: its gain and channels, its level, and what goes to its effects */
+static void input_read(Engine *e, Render *rn, int n)
+{
+    for (int i = 0; i < n; i++) {
+        float il = 0, ir = 0;
+        float *ti = &rn->tin[i * 2 * CD_TRACKS];
+        if (rn->trk_in) for (int k = 0; k < 2 * CD_TRACKS; k++) ti[k] = 0.f;
+        if (!e->priming) {
+            if (rn->w - rn->r < 2) {
+                /* ran dry: the devices' timing is rougher than the margin allows */
+                e->priming = 1; e->underruns++;
+                if (e->margin < 4096) e->margin += 256;
+            }
+            else {
+                uint32_t k0 = (rn->r & (CD_RING - 1)) * CD_LANES, k1 = ((rn->r + 1) & (CD_RING - 1)) * CD_LANES;
+                float fr = (float)e->ring_frac;
+                il = (e->ring[k0] * (1 - fr) + e->ring[k1] * fr) * rn->gain;
+                ir = (e->ring[k0 + 1] * (1 - fr) + e->ring[k1 + 1] * fr) * rn->gain;
+                if (rn->trk_in)
+                    for (int k = 0; k < 2 * CD_TRACKS; k++)
+                        ti[k] = (e->ring[k0 + 2 + k] * (1 - fr) + e->ring[k1 + 2 + k] * fr) * rn->gain;
+                e->ring_frac += rn->ratio;
+                while (e->ring_frac >= 1.0) { e->ring_frac -= 1.0; rn->r++; }
+            }
+        }
+        if (rn->in_ch == IN_CH_MONO) il = ir = (il + ir) * 0.5f;
+        else if (rn->in_ch == IN_CH_LEFT) ir = il;
+        else if (rn->in_ch == IN_CH_RIGHT) il = ir;
+        float m = fabsf(il) > fabsf(ir) ? fabsf(il) : fabsf(ir);
+        if (m > rn->inmax) rn->inmax = m;
+        rn->inlev[i] = m;
+        if (rn->trk_in)
+            for (int k = 0; k < CD_TRACKS; k++) {
+                float a = fabsf(ti[2 * k]), b = fabsf(ti[2 * k + 1]);
+                rn->tlev[i * CD_TRACKS + k] = a > b ? a : b;
+            }
+        rn->inb[2 * i] = il; rn->inb[2 * i + 1] = ir;
+        e->in_gs += (rn->in_fs_t - e->in_gs) * 0.004f;
+        e->in_gv += (rn->in_vs_t - e->in_gv) * 0.004f;
+        rn->ifs[i] = e->in_gs;
+        rn->ifx[2 * i] = il * e->in_gs; rn->ifx[2 * i + 1] = ir * e->in_gs;
+        rn->ivb[2 * i] = il * e->in_gv; rn->ivb[2 * i + 1] = ir * e->in_gv;
+    }
+    for (int k = 0; k <= CD_TRACKS; k++) e->in_lev[k] = 0.f;
+    for (int i = 0; i < n; i++)
+        for (int k = 0; k <= CD_TRACKS; k++) {
+            float a = rn->trk_in && k < CD_TRACKS ? rn->tlev[i * CD_TRACKS + k] : rn->inlev[i];
+            if (a > e->in_lev[k]) e->in_lev[k] = a;
+        }
+}
+
+/* the input's effects, then what's recorded (recb), kept for Capture; at: the block's first frame, fp the effects' settings */
+static void input_print(Engine *e, Render *rn, const float *fp, uint64_t at, int n)
+{
+    if (rn->print) {
+        /* always run while printing, so the delay's and reverb's tails ring
+         * out when a send is turned down */
+        fx_block(&e->fx_in, fp, e->tr.cyc, rn->ifx, n);
+        verb_process(&e->verb_in, fp, rn->ivb, n);
+        /* the FX send splits the input as it does a track's */
+        for (int i = 0; i < 2 * n; i++) rn->recb[i] = rn->inb[i] * (1 - rn->ifs[i / 2]) + rn->ifx[i] + rn->ivb[i];
+    } else memcpy(rn->recb, rn->inb, sizeof(float) * 2 * (size_t)n);
+    /* kept for Capture: what a take would have recorded */
+    for (int i = 0; i < n; i++) {
+        uint64_t F = at + (uint64_t)i;
+        float *c = &e->cap_ring[(F & (CD_CAP_RING - 1)) * 2];
+        c[0] = rn->recb[2 * i]; c[1] = rn->recb[2 * i + 1];
+        if (rn->trk_in) memcpy(&e->cap_trk[(F & (CD_CAP_RING_T - 1)) * 2 * CD_TRACKS], &rn->tin[i * 2 * CD_TRACKS], sizeof(float) * 2 * CD_TRACKS);
+    }
+}
+
+/* a frame of recording: armed, it waits for the bar or for sound over thr; il, ir what comes in, m its level */
+static inline void rec_tick(Engine *e, Track *t, TC *c, float il, float ir, float m, float thr)
+{
+    Transport *tr = &e->tr;
+    if (t->rec_state == ST_ARMED) {
+        if (t->arm_sync) {
+            if (tr->running && tr->bar_edge && (tr->following || tr->phase >= t->arm_cyc - 1e-6)) {
+                start_rec(e, t, floor(tr->phase + 1e-9), 1, 0);
+                /* the clock started a little before we could follow it:
+                 * keep the take on the bar, with silence for what was missed */
+                int late = (int)((tr->phase - t->phase0) * tr->cyc);
+                if (late > 0 && late < t->cap / 2) {
+                    memset(t->buf, 0, sizeof(float) * 2 * (size_t)late);
+                    t->rec_pos = t->len = late;
+                }
+                prep(e, t, c);
+            }
+        } else if (m >= thr) {
+            int first = t->p[P_SYNC] < 0.5f && !bar_used(e, t);
+            start_rec(e, t, tr->phase, 0, first); prep(e, t, c);
+        }
+    }
+    if (t->rec_state == ST_REC) {
+        if (t->rec_sync && !tr->running) { finish_rec(e, t); prep(e, t, c); }
+        else {
+            if (t->rec_sync && t->stop_cyc > 0 && !t->stop_len && tr->phase - t->phase0 >= t->stop_cyc)
+                t->stop_len = t->rec_pos > 0 ? t->rec_pos : 1;
+            if (!e->busy) {
+                t->buf[2 * t->rec_pos] = il; t->buf[2 * t->rec_pos + 1] = ir;
+                t->rec_pos++; t->len = t->rec_pos;
+            }
+            if ((t->stop_len && t->rec_pos >= t->stop_len + CD_XFADE) || t->rec_pos >= t->cap) {
+                finish_rec(e, t); prep(e, t, c);
+            }
+        }
+    }
+}
+
+/* where the track plays this frame, spd on from the last: on the lock's place, or round its loop. A jump fades */
+static inline void play_move(Engine *e, Track *t, const TC *c, double spd)
+{
+    int ls = c->ls, le = c->le, xf = c->xf, L = c->L;
+    if (c->lock) {
+        double tg = lock_target(e, t, c);
+        if (t->wob != 0.0) tg = wrap(tg + t->wob, ls, L);
+        double nx = t->pos + spd, d = tg - wrap(nx, ls, L);
+        if (d > L / 2.0) d -= L; else if (d < -L / 2.0) d += L;
+        if (fabs(d) > JUMP_TOL || win_cut(&t->win_now, ls, le, xf, nx)) { if (!t->snap) start_jump(t, nx); }
+        else if (fabs(tg - t->pos) > L / 2.0) t->turn = 1;
+        t->pos = tg;
+    } else {
+        int out = t->pos < ls || t->pos >= c->end;
+        if (!t->snap && (out || win_cut(&t->win_now, ls, le, xf, t->pos))) start_jump(t, t->pos);
+        if (out) t->pos = wrap(t->pos, ls, L);
+    }
+    t->snap = 0;
+    t->win_now = (LoopWin){ ls, le, xf };
+}
+
+/* a frame of overdub, or of decay alone, written where the player heard the loop (cm0: how late that comes in) */
+static inline void dub_tick(Engine *e, Track *t, const TC *c, float il, float ir, double cm0)
+{
+    int ls = c->ls, end = c->end;
+    int writing = (t->overdub || c->decay_always) && !e->busy;
+    if (writing && !t->writing) {
+        /* overdub lands where the player heard the loop: behind
+         * the playhead by the output + input latency (the
+         * devices' and the FIFO's), plus the user's trim (Dub
+         * align). Fixed for the whole pass: following the FIFO's
+         * fill as it wobbles would move the write head against
+         * the playhead and bend the pitch of what is written. */
+        t->od_comp = cm0 < 0 ? 0 : cm0;
+        t->last_od = -1;
+        wear_begin(&t->wear);
+    }
+    t->writing = writing;
+    if (writing && t->overdub) t->dubbed = 1;
+    if (writing) {
+        t->wrote++;
+        float wl = t->overdub ? il : 0.f, wr = t->overdub ? ir : 0.f;
+        double pp = wrap(t->pos - t->od_comp * c->speed, ls, c->L);
+        int idx = (int)pp; if (idx >= end) idx = end - 1;
+        int rev = c->speed < 0;
+        if (t->last_od < ls || t->last_od >= end) {
+            write_head(t, c, idx, wl, wr);
+        } else {
+            /* write every index the write head crossed since the
+             * last frame (fills gaps when rate > 1, skips
+             * repeats when rate < 1) */
+            int cur = t->last_od, guard = 0;
+            while (cur != idx && guard++ < 64) {
+                cur += rev ? -1 : 1;
+                if (cur >= end) cur = ls;
+                if (cur < ls) cur = end - 1;
+                write_head(t, c, cur, wl, wr);
+            }
+        }
+        t->last_od = idx;
+    }
+}
+
+/* the track's sound under its playhead: scattered, stretched, or as it is */
+static inline void play_read(Track *t, const TC *c, int k, double spd, int beats, float *dl, float *dr)
+{
+    int ls = c->ls, le = c->le, xf = c->xf;
+    if (c->scat) {
+        /* scatter reads the slices the pattern puts under the playhead */
+        sc_read(&t->sc, c->tp, k, t->buf, ls, le, xf, t->pos, spd, c->scbar, beats,
+                c->str ? &t->st : NULL, c->vr, dl, dr);
+        if (!c->str) t->st.on = 0;
+        t->xleft = 0;
+    } else if (c->str) {
+        /* its pitch its own, its time the loop's (after a jump the voice splices over to it) */
+        t->sc.active = 0; t->xleft = 0;
+        st_read(&t->st, t->buf, ls, le, xf, t->pos, c->speed, c->vr, dl, dr);
+    } else {
+        /* back from scatter: fade from where it was reading */
+        if (t->sc.active) { t->sc.active = 0; start_jump(t, t->sc.rp + t->sc.rv); t->st.on = 0; }
+        if (t->st.on) { t->st.on = 0; start_jump(t, t->st.a); }
+        loop_at(t->buf, ls, le, xf, t->pos, dl, dr);
+        if (t->xleft > 0) {
+            /* a jump: the old playhead fades out under the new one */
+            float ol, orr, wo = (float)t->xleft / CD_FADE;
+            loop_at(t->buf, t->xwin.ls, t->xwin.le, t->xwin.xf, wrap(t->xpos, t->xwin.ls, t->xwin.le - t->xwin.xf - t->xwin.ls), &ol, &orr);
+            *dl = *dl * (1 - wo) + ol * wo; *dr = *dr * (1 - wo) + orr * wo;
+            t->xpos += spd; t->xleft--;
+        }
+    }
+}
+
+/* frame i of track k: recorded, played, dubbed over, and into the frame's sums (own: kept for its own output too) */
+static inline void track_tick(Engine *e, Render *rn, int k, int i, int own, Sums *sum)
+{
+    Track *t = &e->trk[k];
+    TC *c = &rn->tc[k];
+    /* what this track records: the shared input, or (Per track) its own, dry */
+    float il = rn->recb[2 * i], ir = rn->recb[2 * i + 1], m = rn->inlev[i];
+    if (rn->trk_in) { il = rn->tin[(i * CD_TRACKS + k) * 2]; ir = rn->tin[(i * CD_TRACKS + k) * 2 + 1]; m = rn->tlev[i * CD_TRACKS + k]; }
+    rec_tick(e, t, c, il, ir, m, rn->thr);
+
+    /* play / stop fade */
+    if (t->playing && t->rec_state != ST_REC && c->gate) { if ((t->play_g += rn->fade) > 1.f) t->play_g = 1.f; }
+    else if ((t->play_g -= rn->fade) < 0.f) t->play_g = 0.f;
+    if (t->clear_pending && t->play_g <= 0.f) { do_clear(e, t); prep(e, t, c); }
+    t->gl += (c->gl - t->gl) * 0.004f;
+    t->gr += (c->gr - t->gr) * 0.004f;
+    t->gs += (c->send - t->gs) * 0.004f;
+    t->gv += (c->vsend - t->gv) * 0.004f;
+
+    if (t->play_g <= 0.f || c->L <= 0 || t->rec_state == ST_REC) { t->writing = 0; t->wob = 0; t->sc.active = 0; t->st.on = 0; eq_rest(&t->eq); return; }
+
+    double spd = c->speed + wobble(&t->wob, c->wv, c->speed);
+    play_move(e, t, c, spd);
+    dub_tick(e, t, c, il, ir, rn->cm0);
+    float dl, dr;
+    play_read(t, c, k, spd, rn->beats, &dl, &dr);
+    if (!c->lock) {
+        double was = t->pos;
+        t->pos = wrap(was + spd, c->ls, c->L);
+        if (fabs(t->pos - was) > c->L / 2.0) t->turn = 1;
+    }
+    /* the FX send splits the track: that much goes through the
+     * master FX, the rest past it (dry) */
+    eq_run(&t->eq, &dl, &dr);
+    float ol = warm_clip(dl * t->play_g * t->gl, &t->dc[0]);
+    float orr = warm_clip(dr * t->play_g * t->gr, &t->dc[1]);
+    if (own) rn->tob[(i * CD_TRACKS + k) * 2] = ol, rn->tob[(i * CD_TRACKS + k) * 2 + 1] = orr;
+    sum->sl += ol * t->gs; sum->sr += orr * t->gs;
+    sum->vl += ol * t->gv; sum->vr += orr * t->gv;   /* the reverb: a send of its own */
+    sum->ml += ol * (1 - t->gs); sum->mr += orr * (1 - t->gs);
+}
+
+/* a block of the tracks, frame by frame with the transport */
+static void tracks_block(Engine *e, Render *rn, int own, int n)
+{
+    Transport *tr = &e->tr;
+    for (int i = 0; i < n; i++) {
+        Sums sum = {0};
+        if (!rn->print) { sum.sl = rn->ifx[2 * i]; sum.sr = rn->ifx[2 * i + 1]; sum.vl = rn->ivb[2 * i]; sum.vr = rn->ivb[2 * i + 1]; }
+        if (own) for (int k = 0; k < 2 * CD_TRACKS; k++) rn->tob[i * 2 * CD_TRACKS + k] = 0.f;
+        for (int k = 0; k < CD_TRACKS; k++) track_tick(e, rn, k, i, own, &sum);
+        rn->mix[2 * i] = sum.ml; rn->mix[2 * i + 1] = sum.mr;
+        rn->snd[2 * i] = sum.sl; rn->snd[2 * i + 1] = sum.sr;
+        rn->vb[2 * i] = sum.vl; rn->vb[2 * i + 1] = sum.vr;
+
+        rn->phb[i] = tr->phase; rn->runb[i] = (uint8_t)(tr->running != 0);
+        if (tr->running) {
+            double ph0 = tr->phase;
+            tr->phase += tr->rate;
+            tr->bar_edge = floor(tr->phase) > floor(ph0);
+        } else tr->bar_edge = 0;
+    }
+}
+
+/* a block out: the loops' mix, the live input and the metronome. The input is heard through Conduit only as far as
+ * Input monitor says, overdubbing or not: an interface that monitors its own input would otherwise be heard twice,
+ * the second copy late. Its effects are heard whatever the monitor (what's sent to the FX is taken off the dry, as
+ * on a track) */
+static void output_block(Engine *e, Render *rn, float *out, int n)
+{
+    float mon_t = rn->p[P_MONITOR];
+    float master = rn->p[P_MASTER];
+    /* the metronome: in the headphones only, never in a take, a track's own output or a saved file */
+    int click = (int)(rn->p[P_CLICK] + 0.5f), clicks = click == CLICK_ON;
+    for (int k = 0; k < CD_TRACKS; k++) {
+        const Track *t = &e->trk[k];
+        clicks |= (t->rec_state == ST_ARMED && t->counting) || (click == CLICK_REC && (t->rec_state == ST_REC || (t->rec_state == ST_ARMED && t->arm_sync)));
+    }
+    float clvl = clampf(rn->p[P_CLICK_LVL], 0.f, 1.f) * 0.7f;
+    for (int i = 0; i < n; i++) {
+        float ck = 0.f;
+        if (rn->runb[i]) {
+            long b = (long)floor(rn->phb[i] * rn->beats + 1e-6);
+            if (b != e->clk_beat) {
+                e->clk_beat = b;
+                if (clicks) { e->clk_n = 0; e->clk_ph = 0; e->clk_hz = b % rn->beats == 0 ? 1600.f : 1000.f; }
+            }
+        }
+        if (e->clk_n >= 0) {
+            ck = sinf(e->clk_ph) * expf(-e->clk_n / (0.010f * CD_SR)) * clvl;
+            e->clk_ph += 2.f * (float)M_PI * e->clk_hz / CD_SR;
+            if (++e->clk_n > CD_SR / 16) e->clk_n = -1;
+        }
+        e->mon_g += (mon_t - e->mon_g) * rn->fade;
+        float oc[2];
+        for (int c = 0; c < 2; c++) oc[c] = rn->mix[2 * i + c] * master + rn->inb[2 * i + c] * (1 - rn->ifs[i]) * e->mon_g;
+        if (rn->out_mono) oc[0] = oc[1] = (oc[0] + oc[1]) * 0.5f;
+        for (int c = 0; c < 2; c++) {
+            float o = sat(oc[c] + ck);   /* loops + monitored input round off instead of clipping */
+            float a = fabsf(o); if (a > rn->outmax) rn->outmax = a;
+            out[2 * i + c] = o;
+        }
+    }
+}
+
+/* what the screen shows: where each track plays, that a take changed, the peaks */
+static void render_shown(Engine *e, const Render *rn, int frames)
+{
+    for (int k = 0; k < CD_TRACKS; k++) {
+        Track *t = &e->trk[k];
+        t->pos_i = (int)t->pos;
+        t->sc_pos_i = t->sc.active ? (int)t->sc.last : -1;
+        t->sc_step_i = t->sc.step; t->sc_pass_i = t->sc.pass;
+        if (t->writing || t->rec_state == ST_REC) t->version++;
+        if (t->dubbed || t->rec_state == ST_REC) edited(e, t);
+        t->dubbed = 0;
+    }
+    float dec = powf(0.9995f, (float)frames);
+    e->in_peak = rn->inmax > e->in_peak * dec ? rn->inmax : e->in_peak * dec;
+    e->out_peak = rn->outmax > e->out_peak * dec ? rn->outmax : e->out_peak * dec;
+}
+
+void eng_render_mc(Engine *e, float *out, float *trk, int frames)
+{
+    Render rnd, *rn = &rnd;
+    float *p = rn->p;
+    for (int k = 0; k < CD_TRACKS; k++) handle_cmds(e, &e->trk[k]);
+    memcpy(p, e->p, sizeof rn->p);
+    transport_update(e, p);
+    rn->beats = (int)p[P_BEATS]; if (rn->beats < 1) rn->beats = 1;
+    rn->gain = db2lin(p[P_IN_GAIN]);
+    rn->thr = db2lin(p[P_THRESH]);
+    rn->in_ch = (int)(p[P_IN_CHAN] + 0.5f);
+    rn->out_mono = p[P_OUT_MONO] > 0.5f;
+    rn->trk_in = e->trk_in;
+    rn->fade = 1.f / CD_FADE;
+    rn->inmax = rn->outmax = 0;
+    Transport *tr = &e->tr;
+    input_begin(e, rn, frames);
     int done = 0;
     while (done < frames) {
         int n = frames - done > BLK ? BLK : frames - done;
@@ -1802,294 +2148,24 @@ void eng_render_mc(Engine *e, float *out, float *trk, int frames)
         moves_step(e, p, done, n);
         float fpm[P_COUNT];
         const float *fp = fx_moved(p, fpm, &e->fmv, tr->cyc);   /* the effects' settings */
-        for (int k = 0; k < CD_TRACKS; k++) { prep(e, &e->trk[k], &tc[k]); eq_prep(&e->trk[k].eq, tc[k].tp); }
-        /* the input for this block, then its effects: what's recorded (recb)
-         * and the live input's effects, heard (ifx, ivb) */
-        float ifs[BLK];
-        for (int i = 0; i < n; i++) {
-            float il = 0, ir = 0;
-            float *ti = &tin[i * 2 * CD_TRACKS];
-            if (trk_in) for (int k = 0; k < 2 * CD_TRACKS; k++) ti[k] = 0.f;
-            if (!e->priming) {
-                if (w - r < 2) {
-                    /* ran dry: the devices' timing is rougher than the margin allows */
-                    e->priming = 1; e->underruns++;
-                    if (e->margin < 4096) e->margin += 256;
-                }
-                else {
-                    uint32_t k0 = (r & (CD_RING - 1)) * CD_LANES, k1 = ((r + 1) & (CD_RING - 1)) * CD_LANES;
-                    float fr = (float)e->ring_frac;
-                    il = (e->ring[k0] * (1 - fr) + e->ring[k1] * fr) * gain;
-                    ir = (e->ring[k0 + 1] * (1 - fr) + e->ring[k1 + 1] * fr) * gain;
-                    if (trk_in)
-                        for (int k = 0; k < 2 * CD_TRACKS; k++)
-                            ti[k] = (e->ring[k0 + 2 + k] * (1 - fr) + e->ring[k1 + 2 + k] * fr) * gain;
-                    e->ring_frac += ratio;
-                    while (e->ring_frac >= 1.0) { e->ring_frac -= 1.0; r++; }
-                }
-            }
-            if (in_ch == IN_CH_MONO) il = ir = (il + ir) * 0.5f;
-            else if (in_ch == IN_CH_LEFT) ir = il;
-            else if (in_ch == IN_CH_RIGHT) il = ir;
-            float m = fabsf(il) > fabsf(ir) ? fabsf(il) : fabsf(ir);
-            if (m > inmax) inmax = m;
-            inlev[i] = m;
-            if (trk_in)
-                for (int k = 0; k < CD_TRACKS; k++) {
-                    float a = fabsf(ti[2 * k]), b = fabsf(ti[2 * k + 1]);
-                    tlev[i * CD_TRACKS + k] = a > b ? a : b;
-                }
-            inb[2 * i] = il; inb[2 * i + 1] = ir;
-            e->in_gs += (in_fs_t - e->in_gs) * 0.004f;
-            e->in_gv += (in_vs_t - e->in_gv) * 0.004f;
-            ifs[i] = e->in_gs;
-            ifx[2 * i] = il * e->in_gs; ifx[2 * i + 1] = ir * e->in_gs;
-            ivb[2 * i] = il * e->in_gv; ivb[2 * i + 1] = ir * e->in_gv;
-        }
-        for (int k = 0; k <= CD_TRACKS; k++) e->in_lev[k] = 0.f;
-        for (int i = 0; i < n; i++)
-            for (int k = 0; k <= CD_TRACKS; k++) {
-                float a = trk_in && k < CD_TRACKS ? tlev[i * CD_TRACKS + k] : inlev[i];
-                if (a > e->in_lev[k]) e->in_lev[k] = a;
-            }
-        if (print) {
-            /* always run while printing, so the delay's and reverb's tails ring
-             * out when a send is turned down */
-            fx_block(&e->fx_in, fp, tr->cyc, ifx, n);
-            verb_process(&e->verb_in, fp, ivb, n);
-            /* the FX send splits the input as it does a track's */
-            for (int i = 0; i < 2 * n; i++) recb[i] = inb[i] * (1 - ifs[i / 2]) + ifx[i] + ivb[i];
-        } else memcpy(recb, inb, sizeof(float) * 2 * (size_t)n);
-        /* kept for Capture: what a take would have recorded */
-        for (int i = 0; i < n; i++) {
-            uint64_t F = e->out_total + (uint64_t)(done + i);
-            float *c = &e->cap_ring[(F & (CD_CAP_RING - 1)) * 2];
-            c[0] = recb[2 * i]; c[1] = recb[2 * i + 1];
-            if (trk_in) memcpy(&e->cap_trk[(F & (CD_CAP_RING_T - 1)) * 2 * CD_TRACKS], &tin[i * 2 * CD_TRACKS], sizeof(float) * 2 * CD_TRACKS);
-        }
-        for (int i = 0; i < n; i++) {
-            float ml = 0, mr = 0, sl = 0, sr = 0, vl = 0, vr = 0;
-            if (!print) { sl = ifx[2 * i]; sr = ifx[2 * i + 1]; vl = ivb[2 * i]; vr = ivb[2 * i + 1]; }
-            if (trk) for (int k = 0; k < 2 * CD_TRACKS; k++) tob[i * 2 * CD_TRACKS + k] = 0.f;
-            for (int k = 0; k < CD_TRACKS; k++) {
-                Track *t = &e->trk[k];
-                TC *c = &tc[k];
-                /* what this track records: the shared input, or (Per track) its own, dry */
-                float il = recb[2 * i], ir = recb[2 * i + 1], m = inlev[i];
-                if (trk_in) { il = tin[(i * CD_TRACKS + k) * 2]; ir = tin[(i * CD_TRACKS + k) * 2 + 1]; m = tlev[i * CD_TRACKS + k]; }
-
-                if (t->rec_state == ST_ARMED) {
-                    if (t->arm_sync) {
-                        if (tr->running && tr->bar_edge && (tr->following || tr->phase >= t->arm_cyc - 1e-6)) {
-                            start_rec(e, t, floor(tr->phase + 1e-9), 1, 0);
-                            /* the clock started a little before we could follow it:
-                             * keep the take on the bar, with silence for what was missed */
-                            int late = (int)((tr->phase - t->phase0) * tr->cyc);
-                            if (late > 0 && late < t->cap / 2) {
-                                memset(t->buf, 0, sizeof(float) * 2 * (size_t)late);
-                                t->rec_pos = t->len = late;
-                            }
-                            prep(e, t, c);
-                        }
-                    } else if (m >= thr) {
-                        int first = t->p[P_SYNC] < 0.5f && !bar_used(e, t);
-                        start_rec(e, t, tr->phase, 0, first); prep(e, t, c);
-                    }
-                }
-                if (t->rec_state == ST_REC) {
-                    if (t->rec_sync && !tr->running) { finish_rec(e, t); prep(e, t, c); }
-                    else {
-                        if (t->rec_sync && t->stop_cyc > 0 && !t->stop_len && tr->phase - t->phase0 >= t->stop_cyc)
-                            t->stop_len = t->rec_pos > 0 ? t->rec_pos : 1;
-                        if (!e->busy) {
-                            t->buf[2 * t->rec_pos] = il; t->buf[2 * t->rec_pos + 1] = ir;
-                            t->rec_pos++; t->len = t->rec_pos;
-                        }
-                        if ((t->stop_len && t->rec_pos >= t->stop_len + CD_XFADE) || t->rec_pos >= t->cap) {
-                            finish_rec(e, t); prep(e, t, c);
-                        }
-                    }
-                }
-
-                /* play / stop fade */
-                if (t->playing && t->rec_state != ST_REC && c->gate) { if ((t->play_g += fade) > 1.f) t->play_g = 1.f; }
-                else if ((t->play_g -= fade) < 0.f) t->play_g = 0.f;
-                if (t->clear_pending && t->play_g <= 0.f) { do_clear(e, t); prep(e, t, c); }
-                t->gl += (c->gl - t->gl) * 0.004f;
-                t->gr += (c->gr - t->gr) * 0.004f;
-                t->gs += (c->send - t->gs) * 0.004f;
-                t->gv += (c->vsend - t->gv) * 0.004f;
-
-                if (t->play_g <= 0.f || c->L <= 0 || t->rec_state == ST_REC) { t->writing = 0; t->wob = 0; t->sc.active = 0; t->st.on = 0; eq_rest(&t->eq); continue; }
-                int ls = c->ls, le = c->le, xf = c->xf, end = c->end, L = c->L;
-
-                /* where it plays this frame, spd on from the last */
-                double spd = c->speed + wobble(&t->wob, c->wv, c->speed);
-                if (c->lock) {
-                    double tg = lock_target(e, t, c);
-                    if (t->wob != 0.0) tg = wrap(tg + t->wob, ls, L);
-                    double nx = t->pos + spd, d = tg - wrap(nx, ls, L);
-                    if (d > L / 2.0) d -= L; else if (d < -L / 2.0) d += L;
-                    if (fabs(d) > JUMP_TOL || win_cut(&t->win_now, ls, le, xf, nx)) { if (!t->snap) start_jump(t, nx); }
-                    else if (fabs(tg - t->pos) > L / 2.0) t->turn = 1;
-                    t->pos = tg;
-                } else {
-                    int out = t->pos < ls || t->pos >= end;
-                    if (!t->snap && (out || win_cut(&t->win_now, ls, le, xf, t->pos))) start_jump(t, t->pos);
-                    if (out) t->pos = wrap(t->pos, ls, L);
-                }
-                t->snap = 0;
-                t->win_now = (LoopWin){ ls, le, xf };
-
-                int writing = (t->overdub || c->decay_always) && !e->busy;
-                if (writing && !t->writing) {
-                    /* overdub lands where the player heard the loop: behind
-                     * the playhead by the output + input latency (the
-                     * devices' and the FIFO's), plus the user's trim (Dub
-                     * align). Fixed for the whole pass: following the FIFO's
-                     * fill as it wobbles would move the write head against
-                     * the playhead and bend the pitch of what is written. */
-                    t->od_comp = cm0 < 0 ? 0 : cm0;
-                    t->last_od = -1;
-                    wear_begin(&t->wear);
-                }
-                t->writing = writing;
-                if (writing && t->overdub) t->dubbed = 1;
-                if (writing) {
-                    t->wrote++;
-                    float wl = t->overdub ? il : 0.f, wr = t->overdub ? ir : 0.f;
-                    double pp = wrap(t->pos - t->od_comp * c->speed, ls, L);
-                    int idx = (int)pp; if (idx >= end) idx = end - 1;
-                    int rev = c->speed < 0;
-                    if (t->last_od < ls || t->last_od >= end) {
-                        write_head(t, c, idx, wl, wr);
-                    } else {
-                        /* write every index the write head crossed since the
-                         * last frame (fills gaps when rate > 1, skips
-                         * repeats when rate < 1) */
-                        int cur = t->last_od, guard = 0;
-                        while (cur != idx && guard++ < 64) {
-                            cur += rev ? -1 : 1;
-                            if (cur >= end) cur = ls;
-                            if (cur < ls) cur = end - 1;
-                            write_head(t, c, cur, wl, wr);
-                        }
-                    }
-                    t->last_od = idx;
-                }
-
-                float dl, dr;
-                if (c->scat) {
-                    /* scatter reads the slices the pattern puts under the playhead */
-                    sc_read(&t->sc, c->tp, k, t->buf, ls, le, xf, t->pos, spd, c->scbar, beats,
-                            c->str ? &t->st : NULL, c->vr, &dl, &dr);
-                    if (!c->str) t->st.on = 0;
-                    t->xleft = 0;
-                } else if (c->str) {
-                    /* its pitch its own, its time the loop's (after a jump the voice splices over to it) */
-                    t->sc.active = 0; t->xleft = 0;
-                    st_read(&t->st, t->buf, ls, le, xf, t->pos, c->speed, c->vr, &dl, &dr);
-                } else {
-                    /* back from scatter: fade from where it was reading */
-                    if (t->sc.active) { t->sc.active = 0; start_jump(t, t->sc.rp + t->sc.rv); t->st.on = 0; }
-                    if (t->st.on) { t->st.on = 0; start_jump(t, t->st.a); }
-                    loop_at(t->buf, ls, le, xf, t->pos, &dl, &dr);
-                    if (t->xleft > 0) {
-                        /* a jump: the old playhead fades out under the new one */
-                        float ol, orr, wo = (float)t->xleft / CD_FADE;
-                        loop_at(t->buf, t->xwin.ls, t->xwin.le, t->xwin.xf, wrap(t->xpos, t->xwin.ls, t->xwin.le - t->xwin.xf - t->xwin.ls), &ol, &orr);
-                        dl = dl * (1 - wo) + ol * wo; dr = dr * (1 - wo) + orr * wo;
-                        t->xpos += spd; t->xleft--;
-                    }
-                }
-                if (!c->lock) {
-                    double was = t->pos;
-                    t->pos = wrap(was + spd, ls, L);
-                    if (fabs(t->pos - was) > L / 2.0) t->turn = 1;
-                }
-                /* the FX send splits the track: that much goes through the
-                 * master FX, the rest past it (dry) */
-                eq_run(&t->eq, &dl, &dr);
-                float ol = warm_clip(dl * t->play_g * t->gl, &t->dc[0]);
-                float orr = warm_clip(dr * t->play_g * t->gr, &t->dc[1]);
-                if (trk) tob[(i * CD_TRACKS + k) * 2] = ol, tob[(i * CD_TRACKS + k) * 2 + 1] = orr;
-                sl += ol * t->gs; sr += orr * t->gs;
-                vl += ol * t->gv; vr += orr * t->gv;   /* the reverb: a send of its own */
-                ml += ol * (1 - t->gs); mr += orr * (1 - t->gs);
-            }
-            mix[2 * i] = ml; mix[2 * i + 1] = mr;
-            snd[2 * i] = sl; snd[2 * i + 1] = sr;
-            vb[2 * i] = vl; vb[2 * i + 1] = vr;
-
-            phb[i] = tr->phase; runb[i] = (uint8_t)(tr->running != 0);
-            if (tr->running) {
-                double ph0 = tr->phase;
-                tr->phase += tr->rate;
-                tr->bar_edge = floor(tr->phase) > floor(ph0);
-            } else tr->bar_edge = 0;
-        }
-        fx_block(&e->fx, fp, tr->cyc, snd, n);
-        verb_process(&e->verb, fp, vb, n);
-        for (int i = 0; i < 2 * n; i++) mix[i] += snd[i] + vb[i];
-        msc_block(&e->msc, fp, beats, mix, phb, runb, tr->cyc, e->out_total + (uint64_t)done, 0, n);
-        glue_block(&e->glue, p, mix, n);
-        if (print) for (int i = 0; i < 2 * n; i++) mix[i] += ifx[i] + ivb[i];
-        /* the input is heard through Conduit only as far as Input monitor
-         * says, overdubbing or not: an interface that monitors its own input
-         * would otherwise be heard twice, the second copy late. Its
-         * effects are heard whatever the monitor (what's sent to the FX
-         * is taken off the dry, as on a track) */
-        float mon_t = p[P_MONITOR];
-        float master = p[P_MASTER];
-        /* the metronome: in the headphones only, never in a take, a track's own output or a saved file */
-        int click = (int)(p[P_CLICK] + 0.5f), clicks = click == CLICK_ON;
-        for (int k = 0; k < CD_TRACKS; k++) {
-            const Track *t = &e->trk[k];
-            clicks |= (t->rec_state == ST_ARMED && t->counting) || (click == CLICK_REC && (t->rec_state == ST_REC || (t->rec_state == ST_ARMED && t->arm_sync)));
-        }
-        float clvl = clampf(p[P_CLICK_LVL], 0.f, 1.f) * 0.7f;
-        for (int i = 0; i < n; i++) {
-            float ck = 0.f;
-            if (runb[i]) {
-                long b = (long)floor(phb[i] * beats + 1e-6);
-                if (b != e->clk_beat) {
-                    e->clk_beat = b;
-                    if (clicks) { e->clk_n = 0; e->clk_ph = 0; e->clk_hz = b % beats == 0 ? 1600.f : 1000.f; }
-                }
-            }
-            if (e->clk_n >= 0) {
-                ck = sinf(e->clk_ph) * expf(-e->clk_n / (0.010f * CD_SR)) * clvl;
-                e->clk_ph += 2.f * (float)M_PI * e->clk_hz / CD_SR;
-                if (++e->clk_n > CD_SR / 16) e->clk_n = -1;
-            }
-            e->mon_g += (mon_t - e->mon_g) * fade;
-            float oc[2];
-            for (int c = 0; c < 2; c++) oc[c] = mix[2 * i + c] * master + inb[2 * i + c] * (1 - ifs[i]) * e->mon_g;
-            if (out_mono) oc[0] = oc[1] = (oc[0] + oc[1]) * 0.5f;
-            for (int c = 0; c < 2; c++) {
-                float o = sat(oc[c] + ck);   /* loops + monitored input round off instead of clipping */
-                float a = fabsf(o); if (a > outmax) outmax = a;
-                out[2 * (done + i) + c] = o;
-            }
-        }
+        for (int k = 0; k < CD_TRACKS; k++) { prep(e, &e->trk[k], &rn->tc[k]); eq_prep(&e->trk[k].eq, rn->tc[k].tp); }
+        input_read(e, rn, n);
+        input_print(e, rn, fp, e->out_total + (uint64_t)done, n);
+        tracks_block(e, rn, trk != NULL, n);
+        fx_block(&e->fx, fp, tr->cyc, rn->snd, n);
+        verb_process(&e->verb, fp, rn->vb, n);
+        for (int i = 0; i < 2 * n; i++) rn->mix[i] += rn->snd[i] + rn->vb[i];
+        msc_block(&e->msc, fp, rn->beats, rn->mix, rn->phb, rn->runb, tr->cyc, e->out_total + (uint64_t)done, 0, n);
+        glue_block(&e->glue, p, rn->mix, n);
+        if (rn->print) for (int i = 0; i < 2 * n; i++) rn->mix[i] += rn->ifx[i] + rn->ivb[i];
+        output_block(e, rn, out + 2 * done, n);
         if (trk)   /* each track on its own: times Master, rounded off as the mix is */
-            for (int i = 0; i < n * 2 * CD_TRACKS; i++) trk[(size_t)done * 2 * CD_TRACKS + i] = sat(tob[i] * master);
+            for (int i = 0; i < n * 2 * CD_TRACKS; i++) trk[(size_t)done * 2 * CD_TRACKS + i] = sat(rn->tob[i] * p[P_MASTER]);
         done += n;
     }
-    __atomic_store_n(&e->ring_r, r, __ATOMIC_RELEASE);
+    __atomic_store_n(&e->ring_r, rn->r, __ATOMIC_RELEASE);
     e->out_total += (uint64_t)frames;
-    for (int k = 0; k < CD_TRACKS; k++) {
-        Track *t = &e->trk[k];
-        t->pos_i = (int)t->pos;
-        t->sc_pos_i = t->sc.active ? (int)t->sc.last : -1;
-        t->sc_step_i = t->sc.step; t->sc_pass_i = t->sc.pass;
-        if (t->writing || t->rec_state == ST_REC) t->version++;
-        if (t->dubbed || t->rec_state == ST_REC) edited(e, t);
-        t->dubbed = 0;
-    }
-    float dec = powf(0.9995f, (float)frames);
-    e->in_peak = inmax > e->in_peak * dec ? inmax : e->in_peak * dec;
-    e->out_peak = outmax > e->out_peak * dec ? outmax : e->out_peak * dec;
+    render_shown(e, rn, frames);
 }
 
 /* ---------------------------------------------------------- UI side */
