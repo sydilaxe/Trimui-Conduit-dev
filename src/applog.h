@@ -60,6 +60,8 @@ uint64_t perf_audio_begin(int frames);
 void perf_audio_end(uint64_t t0);
 /* audio thread: the float stereo just made, for the JUMP check */
 void perf_audio_output(const float *s, int frames);
+/* before it, when the sound is faded after it (the routing's dip): the gain g0 to g1 over the next frames */
+void perf_audio_gain(float g0, float g1, int frames);
 
 /* main thread */
 void perf_frame(uint64_t us, uint32_t now_ms);    /* a frame took this long and is on the screen now (SDL ticks) */

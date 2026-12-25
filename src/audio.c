@@ -120,6 +120,7 @@ void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, int fram
             float g = g0 + (g1 - g0) * (float)i / (float)frames;
             for (int c = 0; c < out_ch; c++) out[(size_t)i * (size_t)out_ch + c] *= g;
         }
+    perf_audio_gain(g0, g1, frames);
     perf_audio_output(bio_mix, frames);
     perf_audio_end(t0);
 }
