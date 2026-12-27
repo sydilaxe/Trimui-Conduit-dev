@@ -6,6 +6,16 @@ MustardOS.
 Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, install it from
 **Applications → Archive Manager**, then open **Applications → Conduit**. Press MENU to quit.
 
+## New in v1.7.1
+
+- **The audio pop-up is one page** (hold MENU). What is set once, like LATENCY, AUDIO MODE and DRIVER, is on the page its **MORE** row
+  opens, with the status in full.
+- **The Roland E-4** goes to the newer USB audio driver by itself; it was silent on the built-in one. The switch by itself
+  hasn't been tried on an E-4 yet.
+- **An interface that stops answering no longer freezes the app.**
+- **Fewer needless buffer changes**: AUTO's buffer no longer grows because an interface was unplugged (BrickIO 0.10.0).
+- A loading screen while the sound and the last session open.
+
 ## New in v1.7
 
 - **Moves: loops that change by themselves.** Two for each track (TRACK, second screen) and one for the effects (EFFECTS,
