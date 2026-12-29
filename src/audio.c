@@ -236,7 +236,8 @@ int open_output(void)
     return 0;
 }
 
-/* pick the device to open: explicit name, else first USB capture device */
+/* the input to open: the one chosen, else the first USB capture device, else none (NULL). Never the system's
+ * default: on MustardOS that can be Conduit's own output, and it hears itself */
 static const char *choose_input(void)
 {
     if (G.in_name[0]) return G.in_name;
@@ -253,14 +254,9 @@ void open_input(int announce)
     if (G.in_dev) { SDL_CloseAudioDevice(G.in_dev); G.in_dev = 0; perf_audio_closed(1); }
     const char *want = choose_input();
     SDL_AudioSpec w = want_spec(1), got;
-    G.in_dev = SDL_OpenAudioDevice(want, 1, &w, &got, 0);
-    if (!G.in_dev && want) {
-        if (announce) toast(1, "Couldn't open '%s', trying default", want);
-        want = NULL;
-        G.in_dev = SDL_OpenAudioDevice(NULL, 1, &w, &got, 0);
-    }
+    if (want) G.in_dev = SDL_OpenAudioDevice(want, 1, &w, &got, 0);
     G.in_failed = !G.in_dev;
-    snprintf(G.in_open, sizeof G.in_open, "%s", G.in_dev ? (want ? want : "System default") : "None");
+    snprintf(G.in_open, sizeof G.in_open, "%s", G.in_dev ? want : "None");
     if (G.in_dev) {
         aud_lock();
         G.eng.in_block = got.samples;
@@ -270,7 +266,10 @@ void open_input(int announce)
         set_latency();
         SDL_PauseAudioDevice(G.in_dev, 0);
         if (announce) toast(0, "Input: %s", G.in_open);
-    } else if (announce) toast(1, "No capture device: %s", SDL_GetError());
+    } else if (announce) {
+        if (want) toast(1, "Couldn't open '%s': %s", want, SDL_GetError());
+        else toast(1, "No input: plug in USB audio");
+    }
 }
 
 /* cycle through [default, dev0..devN-1] */

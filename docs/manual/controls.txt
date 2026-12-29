@@ -139,7 +139,7 @@ Dub align: Moves overdubs earlier (+) or later (-) if they land a little out of 
 Master volume: The level of everything.
 Output channels: Stereo, or mono for one speaker.
 Save format: The kind of WAV that is saved.
-Input device: Where the sound comes from. Auto picks a USB interface first.
+Input device: Where the sound comes from. Auto picks a USB interface; without one there is no input.
 Output device: Where the sound goes. Auto picks a USB interface first.
 Buffer: Smaller is quicker to respond, bigger is safer from dropouts. Auto grows it when needed.
 Latency test: Measures the delay through your interface. Join its output to its input with a cable, then press left or right.

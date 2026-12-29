@@ -34,9 +34,12 @@ except (BrokenPipeError, OSError):
     pass
 PY
 FEED=$!
+# the disk driver's only capture device, by name: with no USB interface Conduit opens no input of its own accord
+CAP="System audio capture device"
+echo "in_device=$CAP" > "$W/conduit.cfg"   # (the SDL path's; CONDUIT_INPUT is brickio's)
 SDL_AUDIODRIVER=disk SDL_DISKAUDIOFILEIN="$W/in.raw" SDL_DISKAUDIOFILE="$W/out.raw" \
 SDL_VIDEODRIVER=dummy CONDUIT_WINDOWED=1 CONDUIT_MIDI_DEV="$W/midi" \
-CONDUIT_REC_DIR="$W/rec" CONDUIT_CFG="$W/conduit.cfg" CONDUIT_AUDIO_TXT="$W/audio.txt" CONDUIT_LOG=2 \
+CONDUIT_REC_DIR="$W/rec" CONDUIT_CFG="$W/conduit.cfg" CONDUIT_AUDIO_TXT="$W/audio.txt" CONDUIT_INPUT="$CAP" CONDUIT_LOG=2 \
   "$BIN" --selftest --shots "$W" 2>"$W/log.txt" || { cat "$W/log.txt"; kill $FEED 2>/dev/null; exit 1; }
 kill $FEED 2>/dev/null || true
 cat "$W/log.txt"

@@ -1,14 +1,14 @@
 # Conduit
 
 A four-track USB-audio looper / sampler for the **TrimUI Brick**, **Brick Hammer**
-and **Brick Pro**. Record loops from a USB audio interface (or the internal mic)
+and **Brick Pro**. Record loops from a USB audio interface
 into four tracks, keep them in time with each other or with **MIDI clock over
 USB**, pan and mix them, bend them with pitch, a scrubbed loop window, filter,
 crush and delay, overdub layers, map every control to MIDI, and save the mix
 and each track as WAVs on the MicroSD card. Written in C on SDL2 only, and
 built for **MustardOS (muOS)**, without Python or extra libraries.
 
-**Latest release:** [v1.7.1](../../releases/tag/v1.7.1) · [all releases](../../releases)
+**Latest release:** [v1.7.2](../../releases/tag/v1.7.2) · [all releases](../../releases)
 
 **Manual:** [Conduit-manual.pdf](../../releases/latest/download/Conduit-manual.pdf), with every release: a quick
 start, a one-page button chart, each screen and setting, how-tos and what to try when something is wrong.
@@ -20,8 +20,8 @@ start, a one-page button chart, each screen and setting, how-tos and what to try
   system mixer in the way: one interface both ways runs as **DUPLEX** (one clock, sample for
   sample), 24-bit stays 24-bit, and the audio threads run at real-time priority. Hot-plugging is
   followed: plug one in and the sound moves to it, unplug it and it comes back to the speakers.
-  **IO → Input device** and **Output device** pick another (*Auto* is USB first, else the
-  default), **IO → Buffer** sets the latency (*Auto* starts small and grows a step if the sound
+  **IO → Input device** and **Output device** pick another (*Auto* is USB first; else the
+  speakers, and no input), **IO → Buffer** sets the latency (*Auto* starts small and grows a step if the sound
   keeps dropping out), and **IO → Latency test** measures the real round trip with a cable from
   the output to the input. These choices are kept in `audio.txt`. 48 kHz stereo float internally.
   `audio_path=sdl` in `conduit.cfg` goes back to the old SDL path (see
@@ -830,7 +830,7 @@ nothing.
 Mono and stereo, on the **IO** tab:
 
 - **Channels** (under INPUT): *Stereo* takes the input as it comes; a mono
-  interface or the internal mic arrives on both sides, so it is already in
+  interface arrives on both sides, so it is already in
   the middle. *Mono* sums the two sides into the middle. *Left* or *Right*
   takes one side onto both: a guitar in input 1 of a stereo interface
   records centred instead of on the left with silence on the right. It
