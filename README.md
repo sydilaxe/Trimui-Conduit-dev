@@ -30,8 +30,8 @@ start, a one-page button chart, each screen and setting, how-tos and what to try
   side only; **IO → Output** plays the mix in stereo or mono.
 - **Routing** (brickio's routing page, the same in every TrimUI app): on an interface with more channels (an
   MCHStreamer's 8 / 8, a MixPre), each track can have its own output and its own input. Presets *MIX ONLY*
-  (stereo, as before; the default), *MIX + TRACKS* (1-2 the mix, 3-6 tracks 1-4, mono) and *STEREO TRACKS*
-  (tracks 1-4 on 1-2, 3-4, 5-6, 7-8, no mix), or each track's IN and OUT on the page. See [Routing](#routing).
+  (stereo, as before; the default), *MIX + TRACKS* (1-2 the mix, 3-6 tracks 1-4, mono) *STEREO TRACKS*
+  (tracks 1-4 on 1-2, 3-4, 5-6, 7-8, no mix) and *TWO OUTS* (tracks 1 and 2 on 1-2, 3 and 4 on 3-4, no mix), or each track's IN and OUT on the page. See [Routing](#routing).
 - **Scatter and SEQ:** cut a track's loop into slices on the beat (from a
   bar to a 64th, with triplets and dotted values) and play them in a pattern: a Euclidean rhythm (or
   chance) picks steps to shuffle, stutter, reverse, chop or turn into
@@ -849,8 +849,30 @@ Both are kept between runs and can be mapped to MIDI.
   `conduit_diag.sh` lists the MIDI devices too.
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply, the last
-three on the page its **MORE** row opens (A; B goes back):
+**OUTPUT 2 to 4, INPUT 2 to 4, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when
+they apply, all but CLOCK on the page its **MORE** row opens (A; B goes back):
+
+- **OUTPUT 2**, **OUTPUT 3** and **OUTPUT 4**, in the apps with a ROUTING page: up to three more USB interfaces joined to
+  the first as one device, like an aggregate device on a Mac. Put them all on a powered USB hub in the top port and
+  choose the second here; the row for the next one then shows. The first is outputs 1-2 (or as many as it has), and each
+  of the others the ones after: its row says which, such as **OUT 3-4**. Four stereo ones are outputs 1 to 8. ROUTING
+  then sends each part to any of them.
+  - They are kept in time with each other, which makes the sound a little later (LATENCY on the same page counts it).
+  - With one unplugged its parts go into the main mix until it's plugged in again. The others keep their outputs.
+  - Several of the same interface work. If two or more are pulled out and put back they may change places: choose them
+    again.
+  - If the hub has no room for them all, the last ones play in 16 bits, and one that still doesn't fit says **not
+    playing**.
+  - Not yet tried on a Brick.
+
+- **INPUT 2**, **INPUT 3** and **INPUT 4**, in the apps with a ROUTING page that take an input: the same for inputs. The
+  first interface is inputs 1-2 (or as many as it has), and each of the others the ones after, such as **IN 3-4**.
+  IN CH and the app's own input settings then have them all.
+  - Set the interfaces to the same sample rate. One that can't run at the app's is converted.
+  - One unplugged is silent until it's plugged in again. The others keep their inputs.
+  - Inputs and outputs are chosen apart, so one interface can be both. Both ways on several at once may be more than one
+    hub can carry.
+  - Not yet tried on a Brick.
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
   (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
@@ -882,8 +904,8 @@ three on the page its **MORE** row opens (A; B goes back):
   - It is OFF each time the app starts. LISTEN and IPAD USB use the same port: turning one on turns the other off.
   - Not yet tried on two Bricks.
 
-CLOCK and USB MIDI are kept for each interface, in `audio.txt`: `clock@<vendor:product>=internal` or `=adat`, and
-`midi@<vendor:product>=off`.
+OUTPUT 2 to 4 and INPUT 2 to 4 are kept in `audio.txt` (`out2=<vendor:product>`, `in2=` and so on), and CLOCK and USB MIDI there for each interface:
+`clock@<vendor:product>=internal` or `=adat`, and `midi@<vendor:product>=off`.
 <!-- end brickio popup-rows -->
 
 Brickio also knows good buffer settings for the MCHStreamer ADAT, MixPre-6 II, bluebox and
@@ -902,10 +924,16 @@ Only with brickio (not with `audio_path=sdl`). Everything runs at 48 kHz.
 
 | Row | Choices |
 | --- | --- |
-| **Preset** | *MIX ONLY*: every track only in the mix, on the pop-up's OUT CH, and the input from its IN CH, exactly as in stereo. *MIX + TRACKS*: 1-2 the mix (everything, as heard), 3-6 tracks 1-4, each in mono. *STEREO TRACKS*: tracks 1-4 on 1-2, 3-4, 5-6, 7-8, and no mix. The presets leave the inputs as they are. |
+| **Preset** | *MIX ONLY*: every track only in the mix, on the pop-up's OUT CH, and the input from its IN CH, exactly as in stereo. *MIX + TRACKS*: 1-2 the mix (everything, as heard), 3-6 tracks 1-4, each in mono. *STEREO TRACKS*: tracks 1-4 on 1-2, 3-4, 5-6, 7-8, and no mix. *TWO OUTS*: tracks 1 and 2 on 1-2, 3 and 4 on 3-4, and no mix. The presets leave the inputs as they are. |
 | **Track 1-4 IN** | *MAIN IN* (the pop-up's IN CH, shared), or the track's own input: a pair (1-2 ... 7-8) or one channel (1 ... 8, on both sides of the track). |
 | **Track 1-4 MONO** | On a one-channel input: *STEREO OUT*, or *MONO OUT* (the track's own output summed to mono). |
 | **Track 1-4 OUT** | *MAIN OUT* (in the mix only), or an output of its own as well: a pair, or one channel ((L + R) / 2). |
+
+**One input, an output for each loop, on up to four interfaces at once:** put them all on a powered USB hub in the top port and
+choose the second on the pop-up (hold MENU, **MORE**, **OUTPUT 2**), then the third and fourth on the rows that show below it.
+The first is outputs 1-2, the second 3-4, the third 5-6 and the fourth 7-8. *STEREO TRACKS* then gives each track, so each
+loop, an interface of its own; *TWO OUTS* is for two interfaces. Every track goes on recording from the one input (MAIN IN).
+Not yet tried on a Brick.
 
 - **A track is always in the mix too**; its own output is a copy. Where a track's own output takes up the main
   pair (the pop-up's OUT CH: *STEREO TRACKS* puts track 1 on 1-2), the mix isn't sent at all.
@@ -913,7 +941,7 @@ Only with brickio (not with `audio_path=sdl`). Everything runs at 48 kHz.
   their part (as the stems a mixdown saves), times **Master**, and rounded off as the mix is. The master FX,
   the reverb, the master scatter and the monitored input are on the mix only.
 - **Fewer channels than the routing:** an output the interface hasn't goes into the mix only (the page says NOT
-  HERE: INTO MAIN; with *STEREO TRACKS* on a stereo interface only track 1 is heard); a pair with only its first
+  HERE: INTO MAIN). With no mix (*STEREO TRACKS*, *TWO OUTS*) that track plays on the main pair instead, beside track 1; a pair with only its first
   channel there is that channel, mono. An input the interface hasn't records silence (NOT ON THIS INTERFACE).
   The channels are read again when an interface is plugged in or swapped. A change dips the sound for 10 ms.
 - **A track with its own input** records it dry, with **Input gain**; **Channels** and **Record live input**
