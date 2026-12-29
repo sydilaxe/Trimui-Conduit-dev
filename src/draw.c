@@ -678,7 +678,7 @@ void row_info(int id, char *v, size_t sz, int maxch)
         const char *nm = in ? a.in_name : a.out_name;
         char t[200]; snprintf(t, sizeof t, "%s%s", au ? "Auto: " : "", nm[0] ? nm : "none");
         fit(v, sz, t, maxch);
-    } else if (id == ROW_IN_DEV) fit(v, sz, G.in_name[0] ? G.in_name : "Auto (USB first, else default)", maxch);
+    } else if (id == ROW_IN_DEV) fit(v, sz, G.in_name[0] ? G.in_name : "Auto (USB, else none)", maxch);
     else if (id == ROW_OUT_DEV) fit(v, sz, G.out_name[0] ? G.out_name : "Auto (USB first, else default)", maxch);
     else if (id == ROW_BUFFER || id == ROW_LATENCY) {
         if (!G.bio) { fit(v, sz, "SDL path: n/a", maxch); return; }

@@ -6,6 +6,12 @@ MustardOS.
 Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, install it from
 **Applications → Archive Manager**, then open **Applications → Conduit**. Press MENU to quit.
 
+## Fixed in v1.7.2
+
+- **No feedback with no interface plugged in.** Conduit could take its own output as its input: with *Input monitor* up it fed back, and a
+  take could record Conduit itself. With no USB interface there is now no input, unless you choose one by name (*Input device* on the IO
+  page). The same goes for the old SDL path (BrickIO 0.10.2).
+
 ## New in v1.7.1
 
 - **The audio pop-up is one page** (hold MENU). What is set once, like LATENCY, AUDIO MODE and DRIVER, is on the page its **MORE** row
