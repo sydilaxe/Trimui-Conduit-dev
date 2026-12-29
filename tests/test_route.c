@@ -117,19 +117,33 @@ static void test_stereo_tracks(void)
         fill_src(0);
         run_out(&r, och, 1);
         int ok = guard_ok(och);
-        for (int k = 0; k < CD_TRACKS && 2 * k + 1 < och; k++) {
+        float main = 0.f;   /* track 1, and those whose pair isn't there */
+        for (int k = 0; k < CD_TRACKS; k++) {
             float v = 0.3f + 0.1f * (float)k;
-            ok = ok && chan_is(och, 2 * k, v) && chan_is(och, 2 * k + 1, 0.5f * v);
+            if (k == 0 || 2 * k + 1 >= och) main += v;
+            else ok = ok && chan_is(och, 2 * k, v) && chan_is(och, 2 * k + 1, 0.5f * v);
         }
-        snprintf(m, sizeof m, "STEREO TRACKS, %d ch: tracks 1-%d on their pairs, no mix, the rest into the mix (not sent)", och, och / 2);
-        T(ok && r.mix_base < 0 && route_tracks_out(&r) == och / 2, m);
+        ok = ok && chan_is(och, 0, main) && chan_is(och, 1, 0.5f * main);
+        snprintf(m, sizeof m, "STEREO TRACKS, %d ch: tracks 1-%d on their pairs, no mix, the rest on 1-2 with track 1", och, och / 2);
+        T(ok && r.mix_base < 0 && route_tracks_out(&r) == CD_TRACKS, m);
+    }
+    /* two stereo interfaces: tracks 1 and 2 on the first, 3 and 4 on the second; all on the first when it's alone */
+    for (int och = 2; och <= 4; och += 2) {
+        Route r = mk(ROUTE_TWO_OUTS, NULL, 2, och, 0, 0);
+        fill_src(0);
+        run_out(&r, och, 1);
+        float a = och == 2 ? 0.3f + 0.4f + 0.5f + 0.6f : 0.3f + 0.4f;
+        int ok = guard_ok(och) && chan_is(och, 0, a) && chan_is(och, 1, 0.5f * a) && r.mix_base < 0;
+        if (och == 4) ok = ok && chan_is(4, 2, 1.1f) && chan_is(4, 3, 0.55f);
+        snprintf(m, sizeof m, "TWO OUTS, %d ch: %s", och, och == 4 ? "tracks 1 and 2 on 1-2, 3 and 4 on 3-4" : "every track on 1-2");
+        T(ok, m);
     }
     /* an odd count: a pair with only its first channel there is that channel, (L + R) / 2; never past out_ch */
     Route r = mk(ROUTE_STEREO_TRACKS, NULL, 2, 3, 0, 0);
     fill_src(0);
     run_out(&r, 3, 1);
-    T(guard_ok(3) && chan_is(3, 0, 0.3f) && chan_is(3, 1, 0.15f) && chan_is(3, 2, 0.5f * (0.4f + 0.2f)),
-      "STEREO TRACKS, 3 ch: track 2's pair on its first channel, mono");
+    T(guard_ok(3) && chan_is(3, 0, 0.3f + 0.5f + 0.6f) && chan_is(3, 1, 0.5f * (0.3f + 0.5f + 0.6f)) && chan_is(3, 2, 0.5f * (0.4f + 0.2f)),
+      "STEREO TRACKS, 3 ch: track 2's pair on its first channel, mono; 3 and 4 with track 1");
     /* the main pair moved off the tracks' (OUT CH 7-8 on 8 ch with MIX + TRACKS): the mix there too */
     r = mk(ROUTE_MIX_TRACKS, NULL, 2, 8, 0, 3);
     run_out(&r, 8, 1);
@@ -227,6 +241,8 @@ static void test_legacy(void)
     char v[96];
     uar_row_value(v, sizeof v, &route_page);
     T(!strncmp(v, "STEREO TRACKS", 13), "the pop-up's ROUTING row shows the preset");
+    uar_row_adjust(+1, &route_page);
+    T(uar_page_which(&route_page) == ROUTE_TWO_OUTS && route_r.l[1].in == UAR_IN_PAIR + 1, "ROUTING row: TWO OUTS after it");
     uar_row_adjust(+1, &route_page);   /* wraps to MIX ONLY, inputs kept */
     T(uar_page_which(&route_page) == ROUTE_MIX_ONLY && route_r.l[1].in == UAR_IN_PAIR + 1, "ROUTING row: presets step, inputs stay");
     const char *path = "build/test_routing.txt";

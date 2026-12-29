@@ -6,10 +6,12 @@
  *   OUT  MAIN OUT (only in the mix), or an output of its own as well: a pair, or one channel ((L + R) / 2)
  *   MONO on a one-channel input: MONO OUT sums the track's own output to mono
  * A track is always in the mix too (UAR_LANE_MIXED: the engine mixes them, the track outputs are copies). Where
- * a track's own output takes up the main pair (STEREO TRACKS: track 1 on 1-2), the mix isn't sent at all.
+ * a track's own output takes up the main pair (STEREO TRACKS: track 1 on 1-2), the mix isn't sent at all; a track
+ * whose output the interface hasn't then plays on the main pair, so none is lost.
  *
  * Presets: MIX ONLY (every track only in the mix: stereo, as Conduit always was), MIX + TRACKS (1-2 the mix,
- * tracks 1-4 on 3-6, mono), STEREO TRACKS (tracks 1-4 on 1-2, 3-4, 5-6, 7-8, no mix). None of them changes the
+ * tracks 1-4 on 3-6, mono), STEREO TRACKS (tracks 1-4 on 1-2, 3-4, 5-6, 7-8, no mix), TWO OUTS (tracks 1 and 2
+ * on 1-2, 3 and 4 on 3-4, no mix): a stereo interface to each pair with brickio's OUTPUT 2 to 4. None of them changes the
  * inputs. Kept in routing.txt beside conduit.cfg; the old multichannel settings of conduit.cfg are read into it
  * once (route_legacy).
  *
@@ -40,7 +42,7 @@ extern UarRouting route_r;
 extern UarPage route_page;
 extern UarBox route_box;
 extern const UarPreset ROUTE_PRESETS[];
-enum { ROUTE_MIX_ONLY, ROUTE_MIX_TRACKS, ROUTE_STEREO_TRACKS, ROUTE_NPRESETS };
+enum { ROUTE_MIX_ONLY, ROUTE_MIX_TRACKS, ROUTE_STEREO_TRACKS, ROUTE_TWO_OUTS, ROUTE_NPRESETS };
 
 void route_default(UarRouting *r);   /* MIX ONLY, every input MAIN IN */
 /* the old conduit.cfg settings (P_MC, P_MC_OUT, P_MC_IN, P_TRK_IN1..4, as in the engine's params) */
@@ -50,7 +52,7 @@ void route_legacy(UarRouting *r, const float *p);
 void route_plan(Route *rt, const UarPlan *pl, const UarRouting *r);
 /* the two together, for the interface of the moment */
 void route_build(Route *rt, const UarRouting *r, int in_ch, int out_ch, int in_pair, int out_pair);
-int route_tracks_out(const Route *rt);   /* tracks with an output of their own */
+int route_tracks_out(const Route *rt);   /* tracks with an output of their own (or on the main pair in place of one) */
 
 /* in: in_ch interleaved (in_ch 0: none); lanes: CD_LANES a frame, for eng_push_lanes */
 void route_input(const Route *r, const float *in, int in_ch, float *lanes, int frames);

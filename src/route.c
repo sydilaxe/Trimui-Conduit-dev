@@ -27,10 +27,16 @@ static void fill_stereo_tracks(UarRouting *r, int n)
 {
     for (int m = 0; m < n && m < UAR_MAXCH / 2; m++) r->l[m].out = (unsigned char)(UAR_OUT_PAIR + m), r->l[m].keep = 1;
 }
+/* two stereo interfaces (brickio's OUTPUT 2), or one with four channels: tracks 1 and 2 on 1-2, 3 and 4 on 3-4 */
+static void fill_two_outs(UarRouting *r, int n)
+{
+    for (int m = 0; m < n && m < CD_TRACKS; m++) r->l[m].out = (unsigned char)(UAR_OUT_PAIR + m / 2), r->l[m].keep = 1;
+}
 const UarPreset ROUTE_PRESETS[ROUTE_NPRESETS] = {
     [ROUTE_MIX_ONLY] = { "MIX ONLY", uar_fill_mix },
     [ROUTE_MIX_TRACKS] = { "MIX + TRACKS", uar_fill_stems },
     [ROUTE_STEREO_TRACKS] = { "STEREO TRACKS", fill_stereo_tracks },
+    [ROUTE_TWO_OUTS] = { "TWO OUTS", fill_two_outs },
 };
 
 UarRouting route_r;
@@ -79,6 +85,13 @@ void route_plan(Route *rt, const UarPlan *pl, const UarRouting *r)
         rt->need_trk = 1;
         int c1 = P->own_c + P->own_n - 1;
         if (P->own_c <= m1 && c1 >= m0) rt->mix_base = -1;   /* on the main pair: it takes it over */
+    }
+    if (rt->mix_base >= 0 || !pl->main_out_n) return;
+    /* no mix: a track whose own output isn't there (an interface unplugged, or one with fewer channels) would be heard
+     * nowhere, so it plays on the main pair */
+    for (int k = 0; k < CD_TRACKS; k++) {
+        if (!pl->l[k].out_missing) continue;
+        rt->trk_base[k] = m0, rt->trk_mono[k] = pl->main_out_n == 1, rt->trk_sum[k] = pl->main_out_n > 1 && pl->l[k].mono;
     }
 }
 
