@@ -6,6 +6,16 @@ MustardOS.
 Copy `Conduit-mustardos.muxapp` into the `ARCHIVE` folder of the first SD card, install it from
 **Applications → Archive Manager**, then open **Applications → Conduit**. Press MENU to quit.
 
+## New in v1.8
+
+- **Up to four USB interfaces at once**, on a powered hub: OUTPUT 2 to 4 and INPUT 2 to 4 on the audio pop-up's **MORE** page (hold
+  MENU) join more interfaces to the first (BrickIO 0.13.0).
+- **An interface for each loop**: ROUTING's **STEREO TRACKS** gives each track its own. The new preset **TWO OUTS** puts tracks 1 and 2 on
+  1-2 and tracks 3 and 4 on 3-4. The tracks' own outputs have volume, pan and mute, but not the master effects or reverb.
+- **Changed:** with STEREO TRACKS, a track whose output isn't there was silent. It now plays on 1-2 with track 1, so unplugging an
+  interface doesn't lose a loop.
+- Not yet tried on a Brick with several real interfaces.
+
 ## Fixed in v1.7.2
 
 - **No feedback with no interface plugged in.** Conduit could take its own output as its input: with *Input monitor* up it fed back, and a
