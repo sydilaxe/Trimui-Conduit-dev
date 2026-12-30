@@ -6,7 +6,7 @@
 
 /* the version: the default for plain builds; releases are built with VERSION=<tag> (see the Makefile) */
 #ifndef CONDUIT_VERSION
-#define CONDUIT_VERSION "1.7.2"
+#define CONDUIT_VERSION "1.8"
 #endif
 
 extern const UpdateApp conduit_release;
